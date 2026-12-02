@@ -1,0 +1,26 @@
+services:
+  mysql:
+    image: "mysql:latest"
+    environment:
+      - "MYSQL_DATABASE=genesis_drop"
+      - "MYSQL_PASSWORD=dc10daaf25afaa34d69461ce47a39e019d68fe95"
+      - "MYSQL_ROOT_PASSWORD=e98514a64a4fd9785058e700"
+      - "MYSQL_USER=genesis"
+    ports:
+      - "3306"
+  frontend:
+    build:
+      context: ../frontend/genesis-drop
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+  backend:
+    build:
+      context: ./
+      dockerfile: Dockerfile
+    ports:
+      - "8100:8100"
+    depends_on:
+      - mysql
