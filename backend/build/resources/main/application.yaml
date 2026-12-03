@@ -1,9 +1,0 @@
-spring:
-  application:
-    name: genesis-drop
-
-genesis-drop:
-  auth:
-    # Base64-encoded HMAC key (>= 256 bits). Override via JWT_SECRET in any real deployment.
-    jwt-secret: ${JWT_SECRET:ZGV2LW9ubHktc2VjcmV0LWNoYW5nZS1tZS1iZWZvcmUtZGVwbG95aW5nLTEyMzQ1Ng==}
-    token-ttl: ${JWT_TTL:24h}
