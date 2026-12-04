@@ -9,6 +9,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -81,5 +82,19 @@ public class TransferController {
         User user = AuthInterceptor.requireUser(request);
         transferService.pushIncomingOverSocket(user.getId(), incomingId);
         return Map.of("status", "pushed");
+    }
+
+    @DeleteMapping("/incoming/{incomingId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteIncoming(HttpServletRequest request, @PathVariable Long incomingId) {
+        User user = AuthInterceptor.requireUser(request);
+        transferService.deleteIncoming(user.getId(), incomingId);
+    }
+
+    @DeleteMapping("/history/{recordId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteHistory(HttpServletRequest request, @PathVariable Long recordId) {
+        User user = AuthInterceptor.requireUser(request);
+        transferService.deleteHistoryRecord(user.getId(), recordId);
     }
 }

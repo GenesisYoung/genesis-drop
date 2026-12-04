@@ -12,10 +12,16 @@ const router = createRouter({
       meta: { guest: true },
     },
     {
+      path: '/setup-passkey',
+      name: 'setup-passkey',
+      component: () => import('../views/PasskeySetupView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/',
       name: 'home',
       component: () => import('../views/HomeView.vue'),
-      meta: { requiresAuth: true },
+      meta: { requiresAuth: true, requiresPasskey: true },
     },
   ],
 })
@@ -29,6 +35,12 @@ router.beforeEach(async (to) => {
     return { name: 'login', query: { redirect: to.fullPath } }
   }
   if (to.meta.guest && auth.isAuthenticated) {
+    return auth.needsPasskey ? { name: 'setup-passkey' } : { name: 'home' }
+  }
+  if (to.meta.requiresPasskey && auth.needsPasskey) {
+    return { name: 'setup-passkey' }
+  }
+  if (to.name === 'setup-passkey' && auth.isAuthenticated && !auth.needsPasskey) {
     return { name: 'home' }
   }
   return true

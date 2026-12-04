@@ -6,11 +6,12 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 import com.genesis_young.genesis_drop.config.TransferProperties;
+import com.genesis_young.genesis_drop.config.WebAuthnProperties;
 import com.genesis_young.genesis_drop.user.security.AuthProperties;
 
 @SpringBootApplication
 @EnableScheduling
-@EnableConfigurationProperties({ AuthProperties.class, TransferProperties.class })
+@EnableConfigurationProperties({ AuthProperties.class, TransferProperties.class, WebAuthnProperties.class })
 public class GenesisDropApplication {
 
 	public static void main(String[] args) {

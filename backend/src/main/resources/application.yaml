@@ -36,3 +36,8 @@ genesis-drop:
   transfer:
     retention: ${TRANSFER_RETENTION:24h}
     temp-dir: ${TEMPORARY_FILE_PATH:/tmp/genesis-drop}
+  webauthn:
+    rp-id: ${WEBAUTHN_RP_ID:localhost}
+    rp-name: ${WEBAUTHN_RP_NAME:Genesis Drop}
+    # Comma-separated allowed browser origins for WebAuthn ceremonies
+    origins: ${WEBAUTHN_ORIGINS:http://localhost:3000,http://127.0.0.1:3000,https://gdrop.genesis-young.com}

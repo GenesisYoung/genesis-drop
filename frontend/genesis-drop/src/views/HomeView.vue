@@ -14,6 +14,7 @@ useDeviceSocket()
 
 const targetDeviceId = ref('')
 const selectedFile = ref<File | null>(null)
+const fileInput = ref<HTMLInputElement | null>(null)
 const sending = ref(false)
 const error = ref<string | null>(null)
 
@@ -22,17 +23,27 @@ const canSend = computed(
 )
 
 onMounted(async () => {
-  await session.ensureDevice()
-  await session.refreshTransfers()
-  const firstOther = session.otherDevices[0]
-  if (!targetDeviceId.value && firstOther) {
-    targetDeviceId.value = firstOther.id
+  try {
+    await session.ensureDevice()
+    await session.refreshTransfers()
+    const firstOther = session.otherDevices[0]
+    if (!targetDeviceId.value && firstOther) {
+      targetDeviceId.value = firstOther.id
+    }
+  } catch (e) {
+    auth.passkeyRequired = true
+    await router.replace({ name: 'setup-passkey' })
   }
 })
 
 function onFileChange(event: Event) {
   const input = event.target as HTMLInputElement
   selectedFile.value = input.files?.[0] ?? null
+}
+
+function clearFile() {
+  selectedFile.value = null
+  if (fileInput.value) fileInput.value.value = ''
 }
 
 async function sendFile() {
@@ -45,7 +56,7 @@ async function sendFile() {
       result.deliveryMode === 'realtime'
         ? `Sent ${result.fileName} in real time`
         : `Staged ${result.fileName} for 24h (receiver offline)`
-    selectedFile.value = null
+    clearFile()
     await session.refreshTransfers()
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Transfer failed'
@@ -60,6 +71,35 @@ async function downloadPending(id: number, fileName: string) {
     await session.refreshTransfers()
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Download failed'
+  }
+}
+
+async function deleteDevice(deviceId: string) {
+  if (!confirm('Delete this device and its passkey?')) return
+  try {
+    await session.removeDevice(deviceId)
+    if (!session.currentDeviceId) {
+      auth.passkeyRequired = true
+      await router.replace({ name: 'setup-passkey' })
+    }
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Could not delete device'
+  }
+}
+
+async function deleteIncoming(id: number) {
+  try {
+    await session.removeIncoming(id)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Could not delete file'
+  }
+}
+
+async function deleteHistory(id: number) {
+  try {
+    await session.removeHistory(id)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Could not delete record'
   }
 }
 
@@ -120,12 +160,26 @@ function formatBytes(size: number) {
           </select>
         </div>
         <div class="field">
-          <label for="file">File</label>
-          <input id="file" type="file" @change="onFileChange" />
+          <span class="label">File</span>
+          <div class="file-picker">
+            <input
+              id="file"
+              ref="fileInput"
+              class="file-native"
+              type="file"
+              @change="onFileChange"
+            />
+            <label for="file" class="file-trigger">Choose file</label>
+            <div class="file-meta">
+              <template v-if="selectedFile">
+                <strong>{{ selectedFile.name }}</strong>
+                <span class="muted">{{ formatBytes(selectedFile.size) }}</span>
+                <button class="linkish" type="button" @click="clearFile">Clear</button>
+              </template>
+              <span v-else class="muted">No file selected</span>
+            </div>
+          </div>
         </div>
-        <p v-if="selectedFile" class="muted">
-          {{ selectedFile.name }} · {{ formatBytes(selectedFile.size) }}
-        </p>
         <button class="btn" type="button" :disabled="!canSend" @click="sendFile">
           {{ sending ? 'Sending…' : 'Send' }}
         </button>
@@ -146,14 +200,17 @@ function formatBytes(size: number) {
               <span v-if="device.id === session.currentDeviceId" class="you">this device</span>
               <p class="muted">{{ device.id.slice(0, 8) }}…</p>
             </div>
-            <span class="presence">
-              <span class="dot" :class="device.online ? 'on' : 'off'"></span>
-              {{ device.online ? 'Online' : 'Offline' }}
-            </span>
+            <div class="row-actions">
+              <span class="presence">
+                <span class="dot" :class="device.online ? 'on' : 'off'"></span>
+                {{ device.online ? 'Online' : 'Offline' }}
+              </span>
+              <button class="btn danger" type="button" @click="deleteDevice(device.id)">Delete</button>
+            </div>
           </li>
         </ul>
         <p v-if="!session.otherDevices.length" class="muted empty">
-          Open Genesis Drop in another browser or device with the same account to transfer files.
+          Add another device by signing in there and creating a passkey for it.
         </p>
       </article>
     </section>
@@ -173,16 +230,27 @@ function formatBytes(size: number) {
                 <strong>{{ item.fileName }}</strong>
                 <p class="muted">
                   {{ formatBytes(item.fileSize) }}
-                  <template v-if="item.expiresAt"> · expires {{ new Date(item.expiresAt).toLocaleString() }}</template>
+                  <template v-if="item.expiresAt">
+                    · expires {{ new Date(item.expiresAt).toLocaleString() }}
+                  </template>
                 </p>
               </div>
-              <button
-                class="btn secondary"
-                type="button"
-                @click="downloadPending(item.incomingTransferId || item.id, item.fileName)"
-              >
-                Download
-              </button>
+              <div class="row-actions">
+                <button
+                  class="btn secondary"
+                  type="button"
+                  @click="downloadPending(item.incomingTransferId || item.id, item.fileName)"
+                >
+                  Download
+                </button>
+                <button
+                  class="btn danger"
+                  type="button"
+                  @click="deleteIncoming(item.incomingTransferId || item.id)"
+                >
+                  Delete
+                </button>
+              </div>
             </li>
           </ul>
           <p v-else class="muted">No staged files waiting.</p>
@@ -196,9 +264,14 @@ function formatBytes(size: number) {
                 <strong>{{ file.fileName }}</strong>
                 <p class="muted">{{ formatBytes(file.blob.size) }}</p>
               </div>
-              <button class="btn secondary" type="button" @click="saveInbound(file.fileName, file.blob)">
-                Save again
-              </button>
+              <div class="row-actions">
+                <button class="btn secondary" type="button" @click="saveInbound(file.fileName, file.blob)">
+                  Save again
+                </button>
+                <button class="btn danger" type="button" @click="session.removeInboundLocal(index)">
+                  Delete
+                </button>
+              </div>
             </li>
           </ul>
           <p v-else class="muted">Realtime arrivals show up here.</p>
@@ -210,10 +283,13 @@ function formatBytes(size: number) {
       <h2>Recent transfers</h2>
       <ul v-if="session.history.length">
         <li v-for="item in session.history.slice(0, 12)" :key="`${item.id}-${item.startTime}`">
-          <strong>{{ item.fileName }}</strong>
-          <span class="muted"
-            >{{ item.deliveryMode }} · {{ item.status }} · {{ formatBytes(item.fileSize) }}</span
-          >
+          <div>
+            <strong>{{ item.fileName }}</strong>
+            <p class="muted">
+              {{ item.deliveryMode }} · {{ item.status }} · {{ formatBytes(item.fileSize) }}
+            </p>
+          </div>
+          <button class="btn danger" type="button" @click="deleteHistory(item.id)">Delete</button>
         </li>
       </ul>
       <p v-else class="muted">No transfers yet.</p>
@@ -324,6 +400,96 @@ function formatBytes(size: number) {
 
 .section-head h2 {
   margin-bottom: 0;
+}
+
+.label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.file-picker {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.75rem;
+  align-items: center;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.7);
+  border-radius: 12px;
+  padding: 0.55rem 0.7rem;
+}
+
+.file-native {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.file-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.55rem 1rem;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    transform 160ms ease,
+    background 160ms ease;
+}
+
+.file-trigger:hover {
+  transform: translateY(-1px);
+  background: var(--moss);
+}
+
+.file-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.7rem;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.file-meta strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.linkish {
+  border: 0;
+  background: transparent;
+  color: var(--ember);
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+}
+
+.btn.danger {
+  background: transparent;
+  color: #8f2f2f;
+  border: 1px solid rgba(143, 47, 47, 0.28);
+  padding: 0.45rem 0.8rem;
+}
+
+.btn.danger:hover {
+  background: rgba(143, 47, 47, 0.08);
+  color: #8f2f2f;
+}
+
+.row-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 ul {

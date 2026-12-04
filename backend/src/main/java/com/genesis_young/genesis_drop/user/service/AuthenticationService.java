@@ -12,6 +12,7 @@ import com.genesis_young.genesis_drop.user.dto.UserResponse;
 import com.genesis_young.genesis_drop.user.entity.User;
 import com.genesis_young.genesis_drop.user.exception.AuthenticationException;
 import com.genesis_young.genesis_drop.user.exception.UsernameAlreadyExistsException;
+import com.genesis_young.genesis_drop.user.repository.PasskeyCredentialRepository;
 import com.genesis_young.genesis_drop.user.repository.UserRepository;
 import com.genesis_young.genesis_drop.user.security.JwtService;
 import com.genesis_young.genesis_drop.user.security.JwtService.IssuedToken;
@@ -21,20 +22,23 @@ public class AuthenticationService {
     private static final String BAD_CREDENTIALS = "Invalid username or password";
 
     private final UserRepository userRepository;
+    private final PasskeyCredentialRepository passkeyCredentialRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
 
     public AuthenticationService(UserRepository userRepository,
+            PasskeyCredentialRepository passkeyCredentialRepository,
             PasswordEncoder passwordEncoder,
             JwtService jwtService) {
         this.userRepository = userRepository;
+        this.passkeyCredentialRepository = passkeyCredentialRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
     }
 
     /**
      * Creates a new account and returns a token so the client is signed in
-     * immediately.
+     * immediately. A passkey must still be registered before the account can be used.
      */
     @Transactional
     public AuthResponse register(RegisterRequest request) {
@@ -50,10 +54,9 @@ public class AuthenticationService {
         try {
             user = userRepository.saveAndFlush(user);
         } catch (DataIntegrityViolationException ex) {
-            // Lost a race with a concurrent registration of the same name.
             throw new UsernameAlreadyExistsException(username);
         }
-        return toAuthResponse(user);
+        return toAuthResponse(user, true, null);
     }
 
     @Transactional(readOnly = true)
@@ -63,13 +66,10 @@ public class AuthenticationService {
         if (!passwordEncoder.matches(request.password(), user.getPassword())) {
             throw new AuthenticationException(BAD_CREDENTIALS);
         }
-        return toAuthResponse(user);
+        // Device binding always happens through a passkey ceremony on this browser.
+        return toAuthResponse(user, true, null);
     }
 
-    /**
-     * Resolves the user behind a bearer token; throws if the token is invalid or
-     * the user is gone.
-     */
     @Transactional(readOnly = true)
     public User authenticate(String token) {
         Long userId = jwtService.verify(token);
@@ -77,8 +77,18 @@ public class AuthenticationService {
                 .orElseThrow(() -> new AuthenticationException("Invalid or expired token"));
     }
 
-    private AuthResponse toAuthResponse(User user) {
+    @Transactional(readOnly = true)
+    public UserResponse toUserResponse(User user) {
+        return UserResponse.from(user, passkeyCredentialRepository.existsByUserId(user.getId()));
+    }
+
+    public AuthResponse toAuthResponse(User user, boolean passkeyRequired, String deviceId) {
         IssuedToken issued = jwtService.issue(user);
-        return AuthResponse.bearer(issued.token(), issued.expiresAt(), UserResponse.from(user));
+        return AuthResponse.bearer(
+                issued.token(),
+                issued.expiresAt(),
+                toUserResponse(user),
+                passkeyRequired,
+                deviceId);
     }
 }
