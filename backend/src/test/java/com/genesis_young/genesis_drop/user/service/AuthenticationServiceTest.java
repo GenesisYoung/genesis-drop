@@ -22,6 +22,7 @@ import com.genesis_young.genesis_drop.user.dto.RegisterRequest;
 import com.genesis_young.genesis_drop.user.entity.User;
 import com.genesis_young.genesis_drop.user.exception.AuthenticationException;
 import com.genesis_young.genesis_drop.user.exception.UsernameAlreadyExistsException;
+import com.genesis_young.genesis_drop.user.repository.PasskeyCredentialRepository;
 import com.genesis_young.genesis_drop.user.repository.UserRepository;
 import com.genesis_young.genesis_drop.user.security.AuthProperties;
 import com.genesis_young.genesis_drop.user.security.JwtService;
@@ -31,6 +32,7 @@ class AuthenticationServiceTest {
     private static final String SECRET = "dGVzdC1zZWNyZXQtdGhhdC1pcy1kZWZpbml0ZWx5LWxvbmctZW5vdWdoLTEyMzQ=";
 
     private UserRepository repo;
+    private PasskeyCredentialRepository passkeys;
     private PasswordEncoder encoder;
     private JwtService jwt;
     private AuthenticationService service;
@@ -38,9 +40,10 @@ class AuthenticationServiceTest {
     @BeforeEach
     void setUp() {
         repo = Mockito.mock(UserRepository.class);
+        passkeys = Mockito.mock(PasskeyCredentialRepository.class);
         encoder = new BCryptPasswordEncoder(4);
         jwt = new JwtService(new AuthProperties(SECRET, Duration.ofHours(1)));
-        service = new AuthenticationService(repo, encoder, jwt);
+        service = new AuthenticationService(repo, passkeys, encoder, jwt);
     }
 
     private User stored(long id, String username, String rawPassword) {
@@ -65,6 +68,8 @@ class AuthenticationServiceTest {
 
         assertThat(res.user().username()).isEqualTo("alice");
         assertThat(res.tokenType()).isEqualTo("Bearer");
+        assertThat(res.passkeyRequired()).isTrue();
+        assertThat(res.deviceId()).isNull();
         assertThat(jwt.verify(res.accessToken())).isEqualTo(1L);
         verify(repo).saveAndFlush(Mockito.argThat(u -> !u.getPassword().equals("password123")
                 && encoder.matches("password123", u.getPassword())));

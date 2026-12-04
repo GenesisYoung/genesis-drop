@@ -12,6 +12,7 @@ import com.genesis_young.genesis_drop.user.dto.AuthResponse;
 import com.genesis_young.genesis_drop.user.dto.LoginRequest;
 import com.genesis_young.genesis_drop.user.dto.RegisterRequest;
 import com.genesis_young.genesis_drop.user.dto.UserResponse;
+import com.genesis_young.genesis_drop.user.entity.User;
 import com.genesis_young.genesis_drop.user.security.AuthInterceptor;
 import com.genesis_young.genesis_drop.user.service.AuthenticationService;
 
@@ -41,6 +42,7 @@ public class AuthController {
 
     @GetMapping("/me")
     public UserResponse me(HttpServletRequest request) {
-        return UserResponse.from(AuthInterceptor.requireUser(request));
+        User user = AuthInterceptor.requireUser(request);
+        return authenticationService.toUserResponse(user);
     }
 }

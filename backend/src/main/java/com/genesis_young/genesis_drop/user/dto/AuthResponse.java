@@ -6,9 +6,12 @@ public record AuthResponse(
         String accessToken,
         String tokenType,
         Instant expiresAt,
-        UserResponse user) {
+        UserResponse user,
+        boolean passkeyRequired,
+        String deviceId) {
 
-    public static AuthResponse bearer(String token, Instant expiresAt, UserResponse user) {
-        return new AuthResponse(token, "Bearer", expiresAt, user);
+    public static AuthResponse bearer(String token, Instant expiresAt, UserResponse user, boolean passkeyRequired,
+            String deviceId) {
+        return new AuthResponse(token, "Bearer", expiresAt, user, passkeyRequired, deviceId);
     }
 }

@@ -267,6 +267,46 @@ public class TransferService {
     }
 
     @Transactional
+    public void deleteIncoming(Long userId, Long incomingId) {
+        IncommingTransfer incoming = incomingTransferRepository.findById(incomingId)
+                .orElseThrow(() -> new IllegalArgumentException("Incoming transfer not found"));
+        deviceService.requireOwnedDevice(incoming.getToDeviceId(), userId);
+        try {
+            Files.deleteIfExists(Path.of(incoming.getFilePath()));
+        } catch (IOException e) {
+            log.warn("Failed deleting staged file {}", incoming.getFilePath(), e);
+        }
+        transferRecordRepository.findByIncomingTransferId(incoming.getId()).ifPresent(record -> {
+            if (record.getTransferStatus() == TransferStatus.PENDING) {
+                record.setTransferStatus(TransferStatus.CANCELED);
+                record.setEndTime(Instant.now());
+                transferRecordRepository.save(record);
+            }
+        });
+        incomingTransferRepository.delete(incoming);
+    }
+
+    @Transactional
+    public void deleteHistoryRecord(Long userId, Long recordId) {
+        TransferRecord record = transferRecordRepository.findById(recordId)
+                .orElseThrow(() -> new IllegalArgumentException("Transfer record not found"));
+        if (!record.getUserId().equals(userId)) {
+            throw new AuthenticationException("Transfer record not found for this account");
+        }
+        if (record.getIncomingTransferId() != null) {
+            incomingTransferRepository.findById(record.getIncomingTransferId()).ifPresent(incoming -> {
+                try {
+                    Files.deleteIfExists(Path.of(incoming.getFilePath()));
+                } catch (IOException e) {
+                    log.warn("Failed deleting staged file {}", incoming.getFilePath(), e);
+                }
+                incomingTransferRepository.delete(incoming);
+            });
+        }
+        transferRecordRepository.delete(record);
+    }
+
+    @Transactional
     public int purgeExpired() {
         List<IncommingTransfer> expired = incomingTransferRepository.findByExpiresAtBefore(Instant.now());
         for (IncommingTransfer incoming : expired) {

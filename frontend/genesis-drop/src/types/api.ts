@@ -1,6 +1,7 @@
 export interface UserResponse {
   id: number
   username: string
+  hasPasskey: boolean
 }
 
 export interface AuthResponse {
@@ -8,6 +9,8 @@ export interface AuthResponse {
   tokenType: string
   expiresAt: string
   user: UserResponse
+  passkeyRequired: boolean
+  deviceId: string | null
 }
 
 export interface DeviceResponse {
@@ -37,4 +40,9 @@ export interface WsEnvelope {
   type: string
   toDeviceId?: string | null
   data?: unknown
+}
+
+export interface PasskeyBoundResponse {
+  device: DeviceResponse
+  auth: AuthResponse
 }

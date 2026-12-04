@@ -14,16 +14,41 @@ const password = ref('')
 const busy = ref(false)
 const error = ref<string | null>(null)
 
+async function goNext() {
+  if (auth.needsPasskey) {
+    await router.replace({ name: 'setup-passkey' })
+    return
+  }
+  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/'
+  await router.replace(redirect)
+}
+
 async function submit() {
   busy.value = true
   error.value = null
   try {
     if (mode.value === 'login') await auth.login(username.value, password.value)
     else await auth.register(username.value, password.value)
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/'
-    await router.replace(redirect)
+    await goNext()
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Something went wrong'
+  } finally {
+    busy.value = false
+  }
+}
+
+async function passkeyLogin() {
+  if (!username.value.trim()) {
+    error.value = 'Enter your username first'
+    return
+  }
+  busy.value = true
+  error.value = null
+  try {
+    await auth.loginWithPasskey(username.value.trim())
+    await goNext()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Passkey login failed'
   } finally {
     busy.value = false
   }
@@ -36,8 +61,8 @@ async function submit() {
       <p class="eyebrow">Cross-device delivery</p>
       <h1 class="brand">Genesis Drop</h1>
       <p class="lede">
-        Sign in on every machine you use. Online devices swap files in real time; offline ones pick
-        them up within 24 hours.
+        Sign in on every machine you use. Each device is identified by its own passkey, so the same
+        laptop always keeps the same ID.
       </p>
       <div class="orbit" aria-hidden="true">
         <span class="node n1"></span>
@@ -80,8 +105,26 @@ async function submit() {
         </div>
         <p v-if="error" class="error">{{ error }}</p>
         <button class="btn" type="submit" :disabled="busy">
-          {{ busy ? 'Working…' : mode === 'login' ? 'Enter Genesis Drop' : 'Create account' }}
+          {{
+            busy
+              ? 'Working…'
+              : mode === 'login'
+                ? 'Continue'
+                : 'Create account & set passkey'
+          }}
         </button>
+        <button
+          v-if="mode === 'login'"
+          class="btn secondary"
+          type="button"
+          :disabled="busy"
+          @click="passkeyLogin"
+        >
+          Log in with passkey
+        </button>
+        <p v-if="mode === 'register'" class="hint muted">
+          After creating your account you’ll be asked to register a passkey for this device.
+        </p>
       </form>
     </section>
   </main>
@@ -207,5 +250,9 @@ async function submit() {
 .error {
   color: #9b2c2c;
   font-size: 0.92rem;
+}
+
+.hint {
+  font-size: 0.9rem;
 }
 </style>

@@ -18,3 +18,7 @@ genesis-drop:
   transfer:
     retention: 24h
     temp-dir: ${java.io.tmpdir}/genesis-drop-test
+  webauthn:
+    rp-id: localhost
+    rp-name: Genesis Drop Test
+    origins: http://localhost:3000

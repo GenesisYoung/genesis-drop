@@ -44,8 +44,13 @@ export function useDeviceSocket() {
   async function connect() {
     disconnect()
     const token = getToken()
-    if (!auth.isAuthenticated || !token) return
-    const deviceId = await session.ensureDevice()
+    if (!auth.isAuthenticated || !token || auth.needsPasskey) return
+    let deviceId: string
+    try {
+      deviceId = await session.ensureDevice()
+    } catch {
+      return
+    }
     const ws = new WebSocket(wsUrl(token, deviceId))
     socket = ws
 
@@ -120,12 +125,12 @@ export function useDeviceSocket() {
   }
 
   watch(
-    () => auth.isAuthenticated,
-    (authed) => {
-      if (authed) void connect()
+    () => [auth.isAuthenticated, auth.needsPasskey] as const,
+    ([authed, needsPasskey]) => {
+      if (authed && !needsPasskey) void connect()
       else {
         disconnect()
-        session.clearSessionLocal()
+        if (!authed) session.clearSessionLocal()
       }
     },
     { immediate: true },

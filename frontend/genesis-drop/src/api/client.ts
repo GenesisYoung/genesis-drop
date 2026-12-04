@@ -1,6 +1,13 @@
-import type { AuthResponse, DeviceResponse, TransferResponse, UserResponse } from '@/types/api'
+import type {
+  AuthResponse,
+  DeviceResponse,
+  PasskeyBoundResponse,
+  TransferResponse,
+  UserResponse,
+} from '@/types/api'
 
 const TOKEN_KEY = 'gd.token'
+const DEVICE_KEY = 'gd.deviceId'
 
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY)
@@ -9,6 +16,15 @@ export function getToken(): string | null {
 export function setToken(token: string | null) {
   if (token) localStorage.setItem(TOKEN_KEY, token)
   else localStorage.removeItem(TOKEN_KEY)
+}
+
+export function getStoredDeviceId(): string | null {
+  return localStorage.getItem(DEVICE_KEY)
+}
+
+export function setStoredDeviceId(deviceId: string | null) {
+  if (deviceId) localStorage.setItem(DEVICE_KEY, deviceId)
+  else localStorage.removeItem(DEVICE_KEY)
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -54,14 +70,48 @@ export const api = {
   listDevices() {
     return request<DeviceResponse[]>('/api/devices')
   },
-  registerDevice(deviceName: string, deviceType = 1) {
-    return request<DeviceResponse>('/api/devices', {
-      method: 'POST',
-      body: JSON.stringify({ deviceName, deviceType }),
-    })
-  },
   deleteDevice(deviceId: string) {
     return request<void>(`/api/devices/${deviceId}`, { method: 'DELETE' })
+  },
+  webauthnRegisterOptions() {
+    return request<{ challenge: string; publicKey: Record<string, unknown> }>(
+      '/api/webauthn/register/options',
+      { method: 'POST' },
+    )
+  },
+  webauthnRegister(body: {
+    credential: unknown
+    deviceName: string
+    deviceType: number
+  }) {
+    return request<PasskeyBoundResponse>('/api/webauthn/register', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  },
+  webauthnAssertOptions() {
+    return request<{ challenge: string; publicKey: Record<string, unknown> }>(
+      '/api/webauthn/assert/options',
+      { method: 'POST' },
+    )
+  },
+  webauthnAssert(credential: unknown) {
+    return request<PasskeyBoundResponse>('/api/webauthn/assert', {
+      method: 'POST',
+      body: JSON.stringify({ credential }),
+    })
+  },
+  webauthnLoginOptions(username: string) {
+    return request<{ challenge: string; publicKey: Record<string, unknown> }>(
+      '/api/webauthn/login/options',
+      { method: 'POST', body: JSON.stringify({ username }) },
+    )
+  },
+  webauthnLogin(credential: unknown) {
+    return request<PasskeyBoundResponse>('/api/webauthn/login', {
+      method: 'POST',
+      body: JSON.stringify({ credential }),
+    })
   },
   transfer(fromDeviceId: string, toDeviceId: string, file: File) {
     const body = new FormData()
@@ -75,6 +125,12 @@ export const api = {
   },
   history() {
     return request<TransferResponse[]>('/api/transfers/history')
+  },
+  deleteIncoming(incomingId: number) {
+    return request<void>(`/api/transfers/incoming/${incomingId}`, { method: 'DELETE' })
+  },
+  deleteHistory(recordId: number) {
+    return request<void>(`/api/transfers/history/${recordId}`, { method: 'DELETE' })
   },
   async downloadIncoming(incomingId: number, fileName: string) {
     const token = getToken()
