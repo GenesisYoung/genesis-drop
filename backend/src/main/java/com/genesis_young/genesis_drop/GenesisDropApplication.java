@@ -2,8 +2,15 @@ package com.genesis_young.genesis_drop;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.scheduling.annotation.EnableScheduling;
+
+import com.genesis_young.genesis_drop.config.TransferProperties;
+import com.genesis_young.genesis_drop.user.security.AuthProperties;
 
 @SpringBootApplication
+@EnableScheduling
+@EnableConfigurationProperties({ AuthProperties.class, TransferProperties.class })
 public class GenesisDropApplication {
 
 	public static void main(String[] args) {

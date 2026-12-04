@@ -1,127 +1,316 @@
 package com.genesis_young.genesis_drop.transfer.service;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
-import java.nio.file.Paths;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
-import org.springframework.web.socket.BinaryMessage;
 
+import com.genesis_young.genesis_drop.config.TransferProperties;
 import com.genesis_young.genesis_drop.storage.entity.IncommingTransfer;
 import com.genesis_young.genesis_drop.storage.repository.ImcommingTransferRepository;
-import com.genesis_young.genesis_drop.user.repository.DeviceRepository;
+import com.genesis_young.genesis_drop.transfer.dto.TransferResponse;
+import com.genesis_young.genesis_drop.transfer.dto.WsMessage;
+import com.genesis_young.genesis_drop.transfer.entity.TransferRecord;
+import com.genesis_young.genesis_drop.transfer.entity.TransferStatus;
+import com.genesis_young.genesis_drop.transfer.repository.TransferRecordRepository;
+import com.genesis_young.genesis_drop.user.entity.Device;
+import com.genesis_young.genesis_drop.user.exception.AuthenticationException;
+import com.genesis_young.genesis_drop.user.service.DeviceService;
+
+import jakarta.annotation.PostConstruct;
+import lombok.extern.slf4j.Slf4j;
 
 @Service
+@Slf4j
 public class TransferService {
-    private final DeviceRepository deviceRepository;
-    private final ImcommingTransferRepository incommingTransferRepository;
-    private final String temporaryFilePath = System.getenv("TEMPORARY_FILE_PATH") != null
-            ? System.getenv("TEMPORARY_FILE_PATH")
-            : "/tmp/genesis-drop";
-    private final String permanentFilePath = System.getenv("PERMANENT_FILE_PATH") != null
-            ? System.getenv("PERMANENT_FILE_PATH")
-            : "/tmp/genesis-drop";
+    private final DeviceService deviceService;
+    private final ImcommingTransferRepository incomingTransferRepository;
+    private final TransferRecordRepository transferRecordRepository;
+    private final SocketService socketService;
+    private final TransferProperties transferProperties;
 
-    public TransferService(DeviceRepository deviceRepository, ImcommingTransferRepository incommingTransferRepository) {
-        this.deviceRepository = deviceRepository;
-        this.incommingTransferRepository = incommingTransferRepository;
+    public TransferService(
+            DeviceService deviceService,
+            ImcommingTransferRepository incomingTransferRepository,
+            TransferRecordRepository transferRecordRepository,
+            SocketService socketService,
+            TransferProperties transferProperties) {
+        this.deviceService = deviceService;
+        this.incomingTransferRepository = incomingTransferRepository;
+        this.transferRecordRepository = transferRecordRepository;
+        this.socketService = socketService;
+        this.transferProperties = transferProperties;
     }
 
-    public void download(String deviceId, String fileName) {
-        IncommingTransfer incommingTransfer = incommingTransferRepository
-                .findByToDeviceIdAndFileName(deviceId, fileName)
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "No incoming transfer found for device: " + deviceId + " and file: " + fileName));
-        String toSessionId = SocketService.deviceIdToSessionIdMap.get(deviceId);
-        SocketService.sessions.values().stream()
-                .filter(session -> session.getId().equals(toSessionId))
-                .findFirst()
-                .ifPresent(session -> {
-                    try {
-                        String filepath = incommingTransfer.getFilePath();
-                        new Thread(() -> {
-                            try {
-                                byte[] fileBytes = Files.readAllBytes(Paths.get(filepath));
-                                session.sendMessage(new BinaryMessage(fileBytes));
-                            } catch (Exception e) {
-                                e.printStackTrace();
-                            }
-                        }).start();
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                    }
-                });
-        incommingTransferRepository.delete(incommingTransfer);
+    @PostConstruct
+    void ensureTempDir() throws IOException {
+        Files.createDirectories(transferProperties.tempDir());
     }
 
-    public boolean saveFile(MultipartFile file) {
+    @Transactional
+    public TransferResponse transfer(Long userId, String fromDeviceId, String toDeviceId, MultipartFile file)
+            throws IOException {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("File is required");
+        }
+        Device from = deviceService.requireOwnedDevice(fromDeviceId, userId);
+        Device to = deviceService.requireOwnedDevice(toDeviceId, userId);
+        if (from.getId().equals(to.getId())) {
+            throw new IllegalArgumentException("Cannot transfer a file to the same device");
+        }
+
+        String fileName = sanitizeFileName(file.getOriginalFilename());
+        Instant now = Instant.now();
+
+        if (socketService.isOnline(to.getId())) {
+            return deliverRealtime(userId, from, to, file, fileName, now);
+        }
+        return stageOffline(userId, from, to, file, fileName, now);
+    }
+
+    private TransferResponse deliverRealtime(
+            Long userId, Device from, Device to, MultipartFile file, String fileName, Instant now) throws IOException {
+        byte[] bytes = file.getBytes();
+        TransferRecord record = TransferRecord.builder()
+                .userId(userId)
+                .fileName(fileName)
+                .fileSize(file.getSize())
+                .sourceDeviceId(from.getId())
+                .targetDeviceId(to.getId())
+                .transferStatus(TransferStatus.IN_PROGRESS)
+                .deliveryMode("realtime")
+                .startTime(now)
+                .build();
+        record = transferRecordRepository.save(record);
+
+        Map<String, Object> meta = Map.of(
+                "transferId", record.getId(),
+                "fileName", fileName,
+                "fileSize", file.getSize(),
+                "contentType", file.getContentType() == null ? MediaType.APPLICATION_OCTET_STREAM_VALUE
+                        : file.getContentType(),
+                "fromDeviceId", from.getId(),
+                "fromDeviceName", from.getDeviceName());
+
+        boolean metaSent = socketService.sendToDevice(to.getId(), WsMessage.of("TRANSFER_META", meta));
+        boolean binarySent = metaSent && socketService.sendBinaryToDevice(to.getId(), bytes);
+
+        if (binarySent) {
+            record.setTransferStatus(TransferStatus.COMPLETED);
+            record.setEndTime(Instant.now());
+            transferRecordRepository.save(record);
+            socketService.sendToDevice(to.getId(), WsMessage.of("TRANSFER_COMPLETE", Map.of(
+                    "transferId", record.getId(),
+                    "fileName", fileName)));
+            return TransferResponse.from(record, null);
+        }
+
+        // Receiver dropped mid-flight — fall back to staged storage.
+        log.warn("Realtime delivery to {} failed; staging file", to.getId());
+        return stageOffline(userId, from, to, file, fileName, now, record);
+    }
+
+    private TransferResponse stageOffline(
+            Long userId, Device from, Device to, MultipartFile file, String fileName, Instant now) throws IOException {
+        return stageOffline(userId, from, to, file, fileName, now, null);
+    }
+
+    private TransferResponse stageOffline(
+            Long userId,
+            Device from,
+            Device to,
+            MultipartFile file,
+            String fileName,
+            Instant now,
+            TransferRecord existing) throws IOException {
+        Path stored = storeMultipart(file);
+        Instant expiresAt = now.plus(transferProperties.retention());
+
+        IncommingTransfer incoming = IncommingTransfer.builder()
+                .fromDeviceId(from.getId())
+                .toDeviceId(to.getId())
+                .fileName(fileName)
+                .fileSize(file.getSize())
+                .filePath(stored.toAbsolutePath().toString())
+                .contentType(file.getContentType())
+                .createdAt(now)
+                .expiresAt(expiresAt)
+                .delivered(false)
+                .build();
+        incoming = incomingTransferRepository.save(incoming);
+
+        TransferRecord record = existing != null ? existing
+                : TransferRecord.builder()
+                        .userId(userId)
+                        .fileName(fileName)
+                        .fileSize(file.getSize())
+                        .sourceDeviceId(from.getId())
+                        .targetDeviceId(to.getId())
+                        .startTime(now)
+                        .build();
+        record.setDeliveryMode("staged");
+        record.setTransferStatus(TransferStatus.PENDING);
+        record.setIncomingTransferId(incoming.getId());
+        record.setEndTime(null);
+        record = transferRecordRepository.save(record);
+
+        return TransferResponse.from(record, expiresAt);
+    }
+
+    @Transactional(readOnly = true)
+    public List<TransferResponse> listPendingForDevice(Long userId, String deviceId) {
+        deviceService.requireOwnedDevice(deviceId, userId);
+        return incomingTransferRepository
+                .findByToDeviceIdAndDeliveredFalseAndExpiresAtAfter(deviceId, Instant.now())
+                .stream()
+                .map(TransferResponse::pending)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<TransferResponse> listHistory(Long userId) {
+        return transferRecordRepository.findByUserIdOrderByStartTimeDesc(userId).stream()
+                .map(record -> TransferResponse.from(record, null))
+                .toList();
+    }
+
+    public record DownloadPayload(Resource resource, String fileName, String contentType, long contentLength) {
+    }
+
+    @Transactional
+    public DownloadPayload downloadIncoming(Long userId, Long incomingId) throws IOException {
+        IncommingTransfer incoming = incomingTransferRepository.findById(incomingId)
+                .orElseThrow(() -> new IllegalArgumentException("Incoming transfer not found"));
+        deviceService.requireOwnedDevice(incoming.getToDeviceId(), userId);
+        if (incoming.isDelivered()) {
+            throw new IllegalArgumentException("Transfer already delivered");
+        }
+        if (incoming.getExpiresAt().isBefore(Instant.now())) {
+            throw new IllegalArgumentException("Transfer has expired");
+        }
+
+        Path path = Path.of(incoming.getFilePath());
+        if (!Files.exists(path)) {
+            throw new IllegalArgumentException("Stored file is missing");
+        }
+
+        incoming.setDelivered(true);
+        incomingTransferRepository.save(incoming);
+        transferRecordRepository.findByIncomingTransferId(incoming.getId()).ifPresent(record -> {
+            record.setTransferStatus(TransferStatus.COMPLETED);
+            record.setEndTime(Instant.now());
+            transferRecordRepository.save(record);
+        });
+
+        String contentType = incoming.getContentType() == null
+                ? MediaType.APPLICATION_OCTET_STREAM_VALUE
+                : incoming.getContentType();
+        return new DownloadPayload(
+                new FileSystemResource(path),
+                incoming.getFileName(),
+                contentType,
+                incoming.getFileSize());
+    }
+
+    /** Push a staged file over the live socket when the receiver is online. */
+    @Transactional
+    public void pushIncomingOverSocket(Long userId, Long incomingId) throws IOException {
+        IncommingTransfer incoming = incomingTransferRepository.findById(incomingId)
+                .orElseThrow(() -> new IllegalArgumentException("Incoming transfer not found"));
+        deviceService.requireOwnedDevice(incoming.getToDeviceId(), userId);
+        if (!socketService.isOnline(incoming.getToDeviceId())) {
+            throw new IllegalStateException("Receiving device is offline");
+        }
+        if (incoming.getExpiresAt().isBefore(Instant.now())) {
+            throw new IllegalArgumentException("Transfer has expired");
+        }
+
+        byte[] bytes = Files.readAllBytes(Path.of(incoming.getFilePath()));
+        Map<String, Object> meta = Map.of(
+                "transferId", incoming.getId(),
+                "incomingTransferId", incoming.getId(),
+                "fileName", incoming.getFileName(),
+                "fileSize", incoming.getFileSize(),
+                "contentType", incoming.getContentType() == null ? MediaType.APPLICATION_OCTET_STREAM_VALUE
+                        : incoming.getContentType(),
+                "fromDeviceId", incoming.getFromDeviceId(),
+                "staged", true);
+
+        if (!socketService.sendToDevice(incoming.getToDeviceId(), WsMessage.of("TRANSFER_META", meta))
+                || !socketService.sendBinaryToDevice(incoming.getToDeviceId(), bytes)) {
+            throw new IllegalStateException("Failed to push file over websocket");
+        }
+
+        incoming.setDelivered(true);
+        incomingTransferRepository.save(incoming);
+        transferRecordRepository.findByIncomingTransferId(incoming.getId()).ifPresent(record -> {
+            record.setTransferStatus(TransferStatus.COMPLETED);
+            record.setEndTime(Instant.now());
+            transferRecordRepository.save(record);
+        });
         try {
-            new Thread(() -> {
-                try {
-                    String filePath = permanentFilePath + "/" + file.getOriginalFilename();
-                    Files.write(Paths.get(filePath), file.getBytes());
-
-                } catch (Exception e) {
-                    e.printStackTrace();
-                }
-            }).start();
-            return true;
-        } catch (Exception e) {
-            e.printStackTrace();
-            return false;
+            Files.deleteIfExists(Path.of(incoming.getFilePath()));
+        } catch (IOException e) {
+            log.warn("Could not delete staged file {}", incoming.getFilePath(), e);
         }
     }
 
-    public boolean deleteFile(String fileName) {
+    @Transactional
+    public int purgeExpired() {
+        List<IncommingTransfer> expired = incomingTransferRepository.findByExpiresAtBefore(Instant.now());
+        for (IncommingTransfer incoming : expired) {
+            try {
+                Files.deleteIfExists(Path.of(incoming.getFilePath()));
+            } catch (IOException e) {
+                log.warn("Failed deleting expired file {}", incoming.getFilePath(), e);
+            }
+            transferRecordRepository.findByIncomingTransferId(incoming.getId()).ifPresent(record -> {
+                if (record.getTransferStatus() == TransferStatus.PENDING) {
+                    record.setTransferStatus(TransferStatus.CANCELED);
+                    record.setEndTime(Instant.now());
+                    transferRecordRepository.save(record);
+                }
+            });
+            incomingTransferRepository.delete(incoming);
+        }
+        return expired.size();
+    }
+
+    private Path storeMultipart(MultipartFile file) throws IOException {
+        Path dir = transferProperties.tempDir();
+        Files.createDirectories(dir);
+        String storedName = UUID.randomUUID() + "-" + sanitizeFileName(file.getOriginalFilename());
+        Path target = dir.resolve(storedName);
+        try (InputStream in = file.getInputStream()) {
+            Files.copy(in, target);
+        }
+        return target;
+    }
+
+    private static String sanitizeFileName(String original) {
+        if (original == null || original.isBlank()) {
+            return "unnamed-file";
+        }
+        String name = Path.of(original).getFileName().toString().replaceAll("[\\\\/]+", "_");
+        return name.isBlank() ? "unnamed-file" : name;
+    }
+
+    public void assertSameUser(Long userId, String deviceId) {
         try {
-            new Thread(() -> {
-                try {
-                    String filePath = permanentFilePath + "/" + fileName;
-                    Files.deleteIfExists(Paths.get(filePath));
-                } catch (Exception e) {
-                    e.printStackTrace();
-                }
-            }).start();
-            return true;
-        } catch (Exception e) {
-            e.printStackTrace();
-            return false;
+            deviceService.requireOwnedDevice(deviceId, userId);
+        } catch (AuthenticationException ex) {
+            throw ex;
         }
-    }
-
-    public void transfer(String fromDeviceId, String toDeviceId, MultipartFile file) {
-        String toSessionId = SocketService.deviceIdToSessionIdMap.get(toDeviceId);
-
-        if (toSessionId == null) {
-            deviceRepository.findById(toDeviceId)
-                    .orElseThrow(() -> new IllegalArgumentException("Device not found: " + toDeviceId));
-            IncommingTransfer incommingTransfer = IncommingTransfer.builder()
-                    .fromDeviceId(fromDeviceId)
-                    .toDeviceId(toDeviceId)
-                    .fileName(file.getOriginalFilename())
-                    .fileSize(file.getSize())
-                    .filePath(temporaryFilePath + "/" + file.getOriginalFilename())
-                    .build();
-            incommingTransferRepository.save(incommingTransfer);
-        } else {
-            new Thread(() -> {
-                try {
-                    SocketService.sessions
-                            .values().stream()
-                            .filter(session -> session.getId().equals(toSessionId))
-                            .findFirst()
-                            .ifPresent(session -> {
-                                try {
-                                    session.sendMessage(new BinaryMessage(file.getBytes()));
-                                } catch (Exception e) {
-                                    e.printStackTrace();
-                                }
-                            });
-                } catch (Exception e) {
-                    e.printStackTrace();
-                }
-            }).start();
-        }
-
     }
 }

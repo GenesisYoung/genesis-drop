@@ -6,6 +6,7 @@ import java.util.Date;
 
 import javax.crypto.SecretKey;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import com.genesis_young.genesis_drop.user.entity.User;
@@ -30,13 +31,10 @@ public class JwtService {
     private final AuthProperties properties;
     private final Clock clock;
 
+    @Autowired
     public JwtService(AuthProperties properties) {
-        this(properties, Clock.systemUTC());
-    }
-
-    JwtService(AuthProperties properties, Clock clock) {
         this.properties = properties;
-        this.clock = clock;
+        this.clock = Clock.systemUTC();
         // hmacShaKeyFor rejects keys shorter than 256 bits.
         this.key = Keys.hmacShaKeyFor(Decoders.BASE64.decode(properties.jwtSecret()));
     }

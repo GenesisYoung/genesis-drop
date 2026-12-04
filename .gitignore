@@ -57,6 +57,9 @@ spring-shell.log
 tmp/
 temp/
 uploads/
+backend/data/
+*.mv.db
+*.trace.db
 
 # ---- Node (fallback for anything outside the frontend app) ---
 node_modules/
