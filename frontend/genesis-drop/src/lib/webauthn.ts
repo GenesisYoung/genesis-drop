@@ -63,38 +63,66 @@ export function detectDeviceType() {
   return 1
 }
 
+export function describeWebAuthnError(error: unknown): string {
+  if (!(error instanceof Error)) return 'Passkey operation failed'
+  const message = error.message || ''
+  const name = 'name' in error ? String((error as DOMException).name) : ''
+  if (
+    name === 'SecurityError' ||
+    /operation is insecure/i.test(message) ||
+    /publickeycredential/i.test(message)
+  ) {
+    if (!window.isSecureContext) {
+      return 'Passkeys require HTTPS (or localhost). Open Genesis Drop over https:// and try again.'
+    }
+    return `Passkeys failed in this browser context (${window.location.host}). Make sure you are on HTTPS and retry — the server should now match this domain automatically.`
+  }
+  if (name === 'NotAllowedError') {
+    return 'Passkey prompt was cancelled or timed out.'
+  }
+  return message || 'Passkey operation failed'
+}
+
 export async function createPasskey(publicKey: Record<string, unknown>) {
-  const credential = (await navigator.credentials.create({
-    publicKey: normalizeCreationOptions(publicKey),
-  })) as PublicKeyCredential | null
-  if (!credential) throw new Error('Passkey creation was cancelled')
-  const response = credential.response as AuthenticatorAttestationResponse
-  return {
-    id: credential.id,
-    rawId: bufferToBase64Url(credential.rawId),
-    type: credential.type,
-    response: {
-      clientDataJSON: bufferToBase64Url(response.clientDataJSON),
-      attestationObject: bufferToBase64Url(response.attestationObject),
-    },
+  try {
+    const credential = (await navigator.credentials.create({
+      publicKey: normalizeCreationOptions(publicKey),
+    })) as PublicKeyCredential | null
+    if (!credential) throw new Error('Passkey creation was cancelled')
+    const response = credential.response as AuthenticatorAttestationResponse
+    return {
+      id: credential.id,
+      rawId: bufferToBase64Url(credential.rawId),
+      type: credential.type,
+      response: {
+        clientDataJSON: bufferToBase64Url(response.clientDataJSON),
+        attestationObject: bufferToBase64Url(response.attestationObject),
+      },
+    }
+  } catch (error) {
+    throw new Error(describeWebAuthnError(error))
   }
 }
 
 export async function assertPasskey(publicKey: Record<string, unknown>) {
-  const credential = (await navigator.credentials.get({
-    publicKey: normalizeRequestOptions(publicKey),
-  })) as PublicKeyCredential | null
-  if (!credential) throw new Error('Passkey sign-in was cancelled')
-  const response = credential.response as AuthenticatorAssertionResponse
-  return {
-    id: credential.id,
-    rawId: bufferToBase64Url(credential.rawId),
-    type: credential.type,
-    response: {
-      clientDataJSON: bufferToBase64Url(response.clientDataJSON),
-      authenticatorData: bufferToBase64Url(response.authenticatorData),
-      signature: bufferToBase64Url(response.signature),
-      userHandle: response.userHandle ? bufferToBase64Url(response.userHandle) : undefined,
-    },
+  try {
+    const credential = (await navigator.credentials.get({
+      publicKey: normalizeRequestOptions(publicKey),
+    })) as PublicKeyCredential | null
+    if (!credential) throw new Error('Passkey sign-in was cancelled')
+    const response = credential.response as AuthenticatorAssertionResponse
+    return {
+      id: credential.id,
+      rawId: bufferToBase64Url(credential.rawId),
+      type: credential.type,
+      response: {
+        clientDataJSON: bufferToBase64Url(response.clientDataJSON),
+        authenticatorData: bufferToBase64Url(response.authenticatorData),
+        signature: bufferToBase64Url(response.signature),
+        userHandle: response.userHandle ? bufferToBase64Url(response.userHandle) : undefined,
+      },
+    }
+  } catch (error) {
+    throw new Error(describeWebAuthnError(error))
   }
 }

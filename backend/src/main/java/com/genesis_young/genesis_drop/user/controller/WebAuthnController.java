@@ -1,5 +1,6 @@
 package com.genesis_young.genesis_drop.user.controller;
 
+import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -34,7 +35,7 @@ public class WebAuthnController {
     @PostMapping("/register/options")
     public RegistrationOptionsResponse registrationOptions(HttpServletRequest request) {
         User user = AuthInterceptor.requireUser(request);
-        return passkeyService.beginRegistration(user);
+        return passkeyService.beginRegistration(user, requestOrigin(request));
     }
 
     @PostMapping("/register")
@@ -48,7 +49,7 @@ public class WebAuthnController {
     @PostMapping("/assert/options")
     public AssertionOptionsResponse assertionOptions(HttpServletRequest request) {
         User user = AuthInterceptor.requireUser(request);
-        return passkeyService.beginAssertion(user);
+        return passkeyService.beginAssertion(user, requestOrigin(request));
     }
 
     @PostMapping("/assert")
@@ -60,12 +61,37 @@ public class WebAuthnController {
     }
 
     @PostMapping("/login/options")
-    public AssertionOptionsResponse loginOptions(@Valid @RequestBody UsernameRequest body) {
-        return passkeyService.beginAssertionForUsername(body.username());
+    public AssertionOptionsResponse loginOptions(
+            HttpServletRequest request,
+            @Valid @RequestBody UsernameRequest body) {
+        return passkeyService.beginAssertionForUsername(body.username(), requestOrigin(request));
     }
 
     @PostMapping("/login")
     public PasskeyBoundResponse login(@Valid @RequestBody FinishAssertionRequest body) {
         return passkeyService.finishAssertionLogin(body);
+    }
+
+    private static String requestOrigin(HttpServletRequest request) {
+        String origin = request.getHeader(HttpHeaders.ORIGIN);
+        if (origin != null && !origin.isBlank()) {
+            return origin;
+        }
+        // Same-origin fetch may omit Origin; synthesize from the page URL if the
+        // frontend sent it, otherwise from the API request itself.
+        String referer = request.getHeader(HttpHeaders.REFERER);
+        if (referer != null && !referer.isBlank()) {
+            return referer;
+        }
+        String forwardedProto = request.getHeader("X-Forwarded-Proto");
+        String forwardedHost = request.getHeader("X-Forwarded-Host");
+        if (forwardedHost != null && !forwardedHost.isBlank()) {
+            String scheme = forwardedProto != null && !forwardedProto.isBlank() ? forwardedProto : "https";
+            return scheme + "://" + forwardedHost.split(",")[0].trim();
+        }
+        return request.getScheme() + "://" + request.getServerName()
+                + (request.getServerPort() == 80 || request.getServerPort() == 443
+                        ? ""
+                        : ":" + request.getServerPort());
     }
 }

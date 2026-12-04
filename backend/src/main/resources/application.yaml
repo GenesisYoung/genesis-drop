@@ -37,7 +37,10 @@ genesis-drop:
     retention: ${TRANSFER_RETENTION:24h}
     temp-dir: ${TEMPORARY_FILE_PATH:/tmp/genesis-drop}
   webauthn:
-    rp-id: ${WEBAUTHN_RP_ID:localhost}
+    # Use "auto" (default) to derive RP ID from the browser Origin / forwarded host.
+    # Set an explicit value only when you intentionally pin the relying party.
+    rp-id: ${WEBAUTHN_RP_ID:auto}
     rp-name: ${WEBAUTHN_RP_NAME:Genesis Drop}
-    # Comma-separated allowed browser origins for WebAuthn ceremonies
+    # Comma-separated allowed browser origins for WebAuthn ceremonies.
+    # The live request Origin is always added automatically.
     origins: ${WEBAUTHN_ORIGINS:http://localhost:3000,http://127.0.0.1:3000,https://gdrop.genesis-young.com}
