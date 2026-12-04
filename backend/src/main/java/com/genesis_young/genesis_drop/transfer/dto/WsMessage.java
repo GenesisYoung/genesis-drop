@@ -8,10 +8,18 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 @AllArgsConstructor
 public class WsMessage {
-    /** 消息类型：PING, PONG, CHAT, SYSTEM 等 */
+    /** Message type: PING, PONG, DEVICE_PRESENCE, TRANSFER_META, PENDING_TRANSFERS, SYSTEM */
     private String type;
-    /** 目标用户ID（点对点推送时使用） */
-    private String toUserId;
-    /** 实际业务载荷 */
+    /** Target device id for point-to-point pushes */
+    private String toDeviceId;
+    /** Business payload */
     private Object data;
+
+    public static WsMessage of(String type, Object data) {
+        return new WsMessage(type, null, data);
+    }
+
+    public static WsMessage of(String type, String toDeviceId, Object data) {
+        return new WsMessage(type, toDeviceId, data);
+    }
 }
