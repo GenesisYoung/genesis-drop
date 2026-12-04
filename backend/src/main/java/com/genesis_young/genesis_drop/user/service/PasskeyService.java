@@ -1,9 +1,11 @@
 package com.genesis_young.genesis_drop.user.service;
 
+import java.net.URI;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -61,7 +63,12 @@ public class PasskeyService {
     private final SecureRandom secureRandom = new SecureRandom();
     private final ConcurrentHashMap<String, PendingChallenge> challenges = new ConcurrentHashMap<>();
 
-    private record PendingChallenge(Long userId, String type, Instant expiresAt) {
+    private record PendingChallenge(
+            Long userId,
+            String type,
+            String rpId,
+            String origin,
+            Instant expiresAt) {
     }
 
     public PasskeyService(
@@ -77,15 +84,20 @@ public class PasskeyService {
         this.authenticationService = authenticationService;
     }
 
-    public RegistrationOptionsResponse beginRegistration(User user) {
+    public RegistrationOptionsResponse beginRegistration(User user, String requestOrigin) {
+        CeremonyContext ctx = resolveContext(requestOrigin);
         byte[] challenge = randomBytes(32);
         String challengeB64 = Base64UrlUtil.encodeToString(challenge);
-        challenges.put(challengeB64,
-                new PendingChallenge(user.getId(), "registration", Instant.now().plusMillis(CHALLENGE_TTL_MS)));
+        challenges.put(challengeB64, new PendingChallenge(
+                user.getId(),
+                "registration",
+                ctx.rpId(),
+                ctx.origin(),
+                Instant.now().plusMillis(CHALLENGE_TTL_MS)));
 
         Map<String, Object> publicKey = new LinkedHashMap<>();
         publicKey.put("challenge", challengeB64);
-        publicKey.put("rp", Map.of("name", properties.rpName(), "id", properties.rpId()));
+        publicKey.put("rp", Map.of("name", properties.rpName(), "id", ctx.rpId()));
         publicKey.put("user", Map.of(
                 "id", Base64UrlUtil.encodeToString(longToBytes(user.getId())),
                 "name", user.getUsername(),
@@ -114,9 +126,9 @@ public class PasskeyService {
         byte[] clientDataJSON = Base64UrlUtil.decode(request.credential().response().clientDataJSON());
         byte[] attestationObject = Base64UrlUtil.decode(request.credential().response().attestationObject());
         String challengeB64 = extractChallenge(clientDataJSON);
-        consumeChallenge(challengeB64, user.getId(), "registration");
+        PendingChallenge pending = consumeChallenge(challengeB64, user.getId(), "registration");
 
-        ServerProperty serverProperty = serverProperty(challengeB64);
+        ServerProperty serverProperty = serverProperty(pending, challengeB64);
         RegistrationRequest registrationRequest = new RegistrationRequest(attestationObject, clientDataJSON);
         RegistrationParameters registrationParameters = new RegistrationParameters(serverProperty, false, true);
         RegistrationData registrationData = webAuthnManager.verify(registrationRequest, registrationParameters);
@@ -161,23 +173,23 @@ public class PasskeyService {
         return new PasskeyBoundResponse(DeviceResponse.from(device), auth);
     }
 
-    public AssertionOptionsResponse beginAssertion(User user) {
+    public AssertionOptionsResponse beginAssertion(User user, String requestOrigin) {
         List<PasskeyCredential> credentials = passkeyRepository.findByUserId(user.getId());
         if (credentials.isEmpty()) {
             throw new IllegalArgumentException("No passkeys registered for this account");
         }
-        return buildAssertionOptions(user.getId(), credentials);
+        return buildAssertionOptions(user.getId(), credentials, requestOrigin);
     }
 
     @Transactional(readOnly = true)
-    public AssertionOptionsResponse beginAssertionForUsername(String username) {
+    public AssertionOptionsResponse beginAssertionForUsername(String username, String requestOrigin) {
         User user = userRepository.findByUsername(username.trim())
                 .orElseThrow(() -> new AuthenticationException("Invalid username or password"));
         List<PasskeyCredential> credentials = passkeyRepository.findByUserId(user.getId());
         if (credentials.isEmpty()) {
             throw new IllegalArgumentException("No passkeys registered for this account");
         }
-        return buildAssertionOptions(user.getId(), credentials);
+        return buildAssertionOptions(user.getId(), credentials, requestOrigin);
     }
 
     @Transactional
@@ -195,11 +207,19 @@ public class PasskeyService {
         return verifyAssertion(user, request, false);
     }
 
-    private AssertionOptionsResponse buildAssertionOptions(Long userId, List<PasskeyCredential> credentials) {
+    private AssertionOptionsResponse buildAssertionOptions(
+            Long userId,
+            List<PasskeyCredential> credentials,
+            String requestOrigin) {
+        CeremonyContext ctx = resolveContext(requestOrigin);
         byte[] challenge = randomBytes(32);
         String challengeB64 = Base64UrlUtil.encodeToString(challenge);
-        challenges.put(challengeB64,
-                new PendingChallenge(userId, "assertion", Instant.now().plusMillis(CHALLENGE_TTL_MS)));
+        challenges.put(challengeB64, new PendingChallenge(
+                userId,
+                "assertion",
+                ctx.rpId(),
+                ctx.origin(),
+                Instant.now().plusMillis(CHALLENGE_TTL_MS)));
 
         List<Map<String, Object>> allow = credentials.stream()
                 .map(c -> Map.<String, Object>of("type", "public-key", "id", c.getCredentialId()))
@@ -208,7 +228,7 @@ public class PasskeyService {
         Map<String, Object> publicKey = new LinkedHashMap<>();
         publicKey.put("challenge", challengeB64);
         publicKey.put("timeout", 60_000);
-        publicKey.put("rpId", properties.rpId());
+        publicKey.put("rpId", ctx.rpId());
         publicKey.put("allowCredentials", allow);
         publicKey.put("userVerification", "preferred");
         return new AssertionOptionsResponse(challengeB64, publicKey);
@@ -225,7 +245,7 @@ public class PasskeyService {
                         : Base64UrlUtil.decode(request.credential().response().userHandle());
 
         String challengeB64 = extractChallenge(clientDataJSON);
-        consumeChallenge(challengeB64, user.getId(), "assertion");
+        PendingChallenge pending = consumeChallenge(challengeB64, user.getId(), "assertion");
 
         String credentialId = Base64UrlUtil.encodeToString(credentialIdBytes);
         PasskeyCredential stored = passkeyRepository.findById(credentialId)
@@ -237,7 +257,7 @@ public class PasskeyService {
         AttestedCredentialData acd = attestedCredentialDataConverter.convert(stored.getAttestedCredentialData());
         AuthenticatorImpl authenticator = new AuthenticatorImpl(acd, null, stored.getSignatureCount());
 
-        ServerProperty serverProperty = serverProperty(challengeB64);
+        ServerProperty serverProperty = serverProperty(pending, challengeB64);
         AuthenticationRequest authenticationRequest =
                 new AuthenticationRequest(credentialIdBytes, userHandle, authenticatorData, clientDataJSON, signature);
         AuthenticationParameters authenticationParameters =
@@ -254,15 +274,82 @@ public class PasskeyService {
         return new PasskeyBoundResponse(DeviceResponse.from(device), auth);
     }
 
-    private ServerProperty serverProperty(String challengeB64) {
-        Set<Origin> origins = properties.originSet().stream().map(Origin::new).collect(Collectors.toSet());
-        if (origins.isEmpty()) {
-            origins = Set.of(new Origin("http://localhost:3000"));
+    private ServerProperty serverProperty(PendingChallenge pending, String challengeB64) {
+        Set<String> originStrings = new LinkedHashSet<>(properties.originSet());
+        if (pending.origin() != null && !pending.origin().isBlank()) {
+            originStrings.add(pending.origin());
         }
-        return new ServerProperty(origins, properties.rpId(), new DefaultChallenge(challengeB64));
+        if (originStrings.isEmpty()) {
+            originStrings.add("http://localhost:3000");
+        }
+        Set<Origin> origins = originStrings.stream().map(Origin::new).collect(Collectors.toCollection(LinkedHashSet::new));
+        return new ServerProperty(origins, pending.rpId(), new DefaultChallenge(challengeB64));
     }
 
-    private void consumeChallenge(String challengeB64, Long userId, String type) {
+    public record CeremonyContext(String rpId, String origin) {
+    }
+
+    /**
+     * Prefer the browser Origin host so production tunnels/domains work without
+     * forcing WEBAUTHN_RP_ID. Explicit non-localhost rp-id still wins.
+     */
+    public CeremonyContext resolveContext(String requestOrigin) {
+        String origin = normalizeOrigin(requestOrigin);
+        String host = hostFromOrigin(origin);
+        String configured = properties.rpId() == null ? "" : properties.rpId().trim();
+        boolean useRequestHost = configured.isEmpty()
+                || "auto".equalsIgnoreCase(configured)
+                || ("localhost".equalsIgnoreCase(configured)
+                        && host != null
+                        && !"localhost".equalsIgnoreCase(host)
+                        && !"127.0.0.1".equals(host));
+        String rpId = useRequestHost
+                ? (host != null ? host : "localhost")
+                : configured;
+        String resolvedOrigin = origin != null
+                ? origin
+                : ("localhost".equals(rpId) || "127.0.0.1".equals(rpId)
+                        ? "http://localhost:3000"
+                        : "https://" + rpId);
+        return new CeremonyContext(rpId, resolvedOrigin);
+    }
+
+    private static String normalizeOrigin(String requestOrigin) {
+        if (requestOrigin == null || requestOrigin.isBlank()) {
+            return null;
+        }
+        try {
+            URI uri = URI.create(requestOrigin.trim());
+            if (uri.getScheme() == null || uri.getHost() == null) {
+                return null;
+            }
+            StringBuilder origin = new StringBuilder()
+                    .append(uri.getScheme())
+                    .append("://")
+                    .append(uri.getHost());
+            if (uri.getPort() > 0
+                    && !(uri.getPort() == 443 && "https".equalsIgnoreCase(uri.getScheme()))
+                    && !(uri.getPort() == 80 && "http".equalsIgnoreCase(uri.getScheme()))) {
+                origin.append(':').append(uri.getPort());
+            }
+            return origin.toString();
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    private static String hostFromOrigin(String origin) {
+        if (origin == null) {
+            return null;
+        }
+        try {
+            return URI.create(origin).getHost();
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    private PendingChallenge consumeChallenge(String challengeB64, Long userId, String type) {
         PendingChallenge pending = challenges.remove(challengeB64);
         if (pending == null || pending.expiresAt().isBefore(Instant.now())) {
             throw new IllegalArgumentException("Challenge expired or unknown");
@@ -270,6 +357,7 @@ public class PasskeyService {
         if (!pending.userId().equals(userId) || !pending.type().equals(type)) {
             throw new IllegalArgumentException("Challenge mismatch");
         }
+        return pending;
     }
 
     private String extractChallenge(byte[] clientDataJSON) {
