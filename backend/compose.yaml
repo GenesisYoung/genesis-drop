@@ -1,26 +1,60 @@
 services:
   mysql:
-    image: "mysql:latest"
+    image: mysql:8.4
     environment:
-      - "MYSQL_DATABASE=genesis_drop"
-      - "MYSQL_PASSWORD=dc10daaf25afaa34d69461ce47a39e019d68fe95"
-      - "MYSQL_ROOT_PASSWORD=e98514a64a4fd9785058e700"
-      - "MYSQL_USER=genesis"
-    ports:
-      - "3306"
+      MYSQL_DATABASE: genesis_drop
+      MYSQL_USER: genesis
+      MYSQL_PASSWORD: dc10daaf25afaa34d69461ce47a39e019d68fe95
+      MYSQL_ROOT_PASSWORD: e98514a64a4fd9785058e700
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
   frontend:
     build:
       context: ../frontend/genesis-drop
       dockerfile: Dockerfile
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
   backend:
     build:
       context: ./
       dockerfile: Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DB_URL: jdbc:mysql://mysql:3306/genesis_drop?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=UTF-8&serverTimezone=UTC
+      DB_USER: genesis
+      DB_PASSWORD: dc10daaf25afaa34d69461ce47a39e019d68fe95
+      DB_DRIVER: com.mysql.cj.jdbc.Driver
+      TEMPORARY_FILE_PATH: /tmp/genesis-drop
+      PORT: "8100"
+    volumes:
+      - transfer-data:/tmp/genesis-drop
     ports:
-      - "8100:8100"
+      - "127.0.0.1:8100:8100"
     depends_on:
-      - mysql
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo >/dev/tcp/127.0.0.1/8100'"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 90s
+    restart: unless-stopped
+
+volumes:
+  mysql-data:
+  transfer-data:
