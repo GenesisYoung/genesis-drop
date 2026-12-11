@@ -60,6 +60,35 @@ public final class SoftAuthenticator {
         this.aaguid = new AAGUID("adce0002-35bc-c60a-648b-0b25f1f05503");
     }
 
+    private SoftAuthenticator(KeyPair keyPair, byte[] credentialId, long counter) {
+        this.keyPair = keyPair;
+        this.credentialId = credentialId;
+        this.counter = counter;
+        this.aaguid = new AAGUID("adce0002-35bc-c60a-648b-0b25f1f05503");
+    }
+
+    /** Serialize key material so a later test run (e.g. after a DB migration) can sign as this authenticator. */
+    public String export() {
+        return String.join(":",
+                Base64UrlUtil.encodeToString(keyPair.getPublic().getEncoded()),
+                Base64UrlUtil.encodeToString(keyPair.getPrivate().getEncoded()),
+                credentialIdB64(),
+                Long.toString(counter));
+    }
+
+    public static SoftAuthenticator restore(String exported) {
+        String[] parts = exported.trim().split(":");
+        try {
+            java.security.KeyFactory factory = java.security.KeyFactory.getInstance("EC");
+            KeyPair pair = new KeyPair(
+                    factory.generatePublic(new java.security.spec.X509EncodedKeySpec(Base64UrlUtil.decode(parts[0]))),
+                    factory.generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(Base64UrlUtil.decode(parts[1]))));
+            return new SoftAuthenticator(pair, Base64UrlUtil.decode(parts[2]), Long.parseLong(parts[3]));
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
     /** Behave like a synced passkey: counter always 0, backup eligible and backed up. */
     public SoftAuthenticator synced() {
         this.counterIncrements = false;

@@ -35,6 +35,10 @@ public class JwtService {
     public JwtService(AuthProperties properties) {
         this.properties = properties;
         this.clock = Clock.systemUTC();
+        if (properties.jwtSecret() == null || properties.jwtSecret().isBlank()) {
+            throw new IllegalStateException("JWT_SECRET is not set. Generate one with `openssl rand -base64 48` "
+                    + "and put it in .env; for local development run with SPRING_PROFILES_ACTIVE=dev.");
+        }
         // hmacShaKeyFor rejects keys shorter than 256 bits.
         this.key = Keys.hmacShaKeyFor(Decoders.BASE64.decode(properties.jwtSecret()));
     }

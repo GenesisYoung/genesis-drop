@@ -2,21 +2,33 @@ spring:
   application:
     name: genesis-drop
   datasource:
-    url: ${DB_URL:jdbc:h2:file:./data/genesis-drop;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH}
-    username: ${DB_USER:sa}
+    # Production: the shared MySQL 8.4 container (see compose.yaml / deploy/README.md).
+    url: ${DB_URL:jdbc:mysql://${MYSQL_HOST:genesis-mysql}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:genesis_drop}?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=UTF-8&connectionTimeZone=UTC}
+    username: ${DB_USER:genesis_drop}
     password: ${DB_PASSWORD:}
-    driver-class-name: ${DB_DRIVER:org.h2.Driver}
+    driver-class-name: ${DB_DRIVER:com.mysql.cj.jdbc.Driver}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:5}
   jpa:
     hibernate:
-      ddl-auto: update
+      # The schema is owned by Flyway (src/main/resources/db/migration); Hibernate only checks it.
+      ddl-auto: validate
     open-in-view: false
     properties:
       hibernate:
         jdbc:
           time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration/{vendor},classpath:db/migration/common
+    # Databases created by the old ddl-auto=update code have no history table:
+    # mark them as version 1 (the baseline) and apply V2+ on top.
+    baseline-on-migrate: true
+    baseline-version: 1
+    baseline-description: hibernate ddl-auto schema
   h2:
     console:
-      enabled: true
+      enabled: false
   servlet:
     multipart:
       max-file-size: 512MB
@@ -27,20 +39,36 @@ spring:
 
 server:
   port: ${PORT:8100}
+  # Trust X-Forwarded-* only from internal proxies (nginx -> backend on the Docker network).
+  forward-headers-strategy: native
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
 
 genesis-drop:
   auth:
-    # Base64-encoded HMAC key (>= 256 bits). Override via JWT_SECRET in any real deployment.
-    jwt-secret: ${JWT_SECRET:ZGV2LW9ubHktc2VjcmV0LWNoYW5nZS1tZS1iZWZvcmUtZGVwbG95aW5nLTEyMzQ1Ng==}
-    token-ttl: ${JWT_TTL:24h}
+    # Base64-encoded HMAC key (>= 256 bits), e.g. `openssl rand -base64 48`.
+    # Required: startup fails when it is missing. Only the "dev" profile has a default.
+    jwt-secret: ${JWT_SECRET:}
+    token-ttl: ${JWT_TTL:8h}
   transfer:
     retention: ${TRANSFER_RETENTION:24h}
     temp-dir: ${TEMPORARY_FILE_PATH:/tmp/genesis-drop}
   webauthn:
-    # Use "auto" (default) to derive RP ID from the browser Origin / forwarded host.
-    # Set an explicit value only when you intentionally pin the relying party.
+    # "auto" derives the RP ID from the (allow-listed) browser origin, so both
+    # https://gdrop.genesis-young.com and http://localhost:3000 work. Set an explicit
+    # value only to pin the relying party.
     rp-id: ${WEBAUTHN_RP_ID:auto}
     rp-name: ${WEBAUTHN_RP_NAME:Genesis Drop}
-    # Comma-separated allowed browser origins for WebAuthn ceremonies.
-    # The live request Origin is always added automatically.
-    origins: ${WEBAUTHN_ORIGINS:http://localhost:3000,http://127.0.0.1:3000,https://gdrop.genesis-young.com}
+    # Comma-separated allow-list of browser origins. Requests from any other
+    # origin are rejected (the request origin is no longer added automatically).
+    origins: ${WEBAUTHN_ORIGINS:https://gdrop.genesis-young.com}
