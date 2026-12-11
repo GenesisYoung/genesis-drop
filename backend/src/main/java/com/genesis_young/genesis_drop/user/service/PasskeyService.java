@@ -107,8 +107,10 @@ public class PasskeyService {
                 Map.of("type", "public-key", "alg", COSEAlgorithmIdentifier.RS256.getValue())));
         publicKey.put("timeout", 60_000);
         publicKey.put("attestation", "none");
+        // authenticatorAttachment is deliberately left unset: forcing "platform" made
+        // registration impossible on Linux (no platform authenticator) and blocked
+        // phones via QR (hybrid), security keys and password managers.
         publicKey.put("authenticatorSelection", Map.of(
-                "authenticatorAttachment", "platform",
                 "residentKey", "preferred",
                 "requireResidentKey", false,
                 "userVerification", "preferred"));
@@ -181,13 +183,16 @@ public class PasskeyService {
         return buildAssertionOptions(user.getId(), credentials, requestOrigin);
     }
 
+    /** Same message for "no such user" and "user has no passkeys" so the endpoint cannot enumerate accounts. */
+    static final String PASSKEY_LOGIN_UNAVAILABLE = "Passkey sign-in is not available. Check the username or sign in with your password.";
+
     @Transactional(readOnly = true)
     public AssertionOptionsResponse beginAssertionForUsername(String username, String requestOrigin) {
         User user = userRepository.findByUsername(username.trim())
-                .orElseThrow(() -> new AuthenticationException("Invalid username or password"));
+                .orElseThrow(() -> new AuthenticationException(PASSKEY_LOGIN_UNAVAILABLE));
         List<PasskeyCredential> credentials = passkeyRepository.findByUserId(user.getId());
         if (credentials.isEmpty()) {
-            throw new IllegalArgumentException("No passkeys registered for this account");
+            throw new AuthenticationException(PASSKEY_LOGIN_UNAVAILABLE);
         }
         return buildAssertionOptions(user.getId(), credentials, requestOrigin);
     }
@@ -265,7 +270,12 @@ public class PasskeyService {
         AuthenticationData authenticationData =
                 webAuthnManager.verify(authenticationRequest, authenticationParameters);
 
-        stored.setSignatureCount(authenticationData.getAuthenticatorData().getSignCount());
+        // Synced passkeys (iCloud Keychain, Google Password Manager, Bitwarden, ...)
+        // always report a counter of 0. webauthn4j only enforces a strictly
+        // increasing counter when the stored or presented value is > 0, so 0/0
+        // passes. Never move the stored counter backwards.
+        long presented = authenticationData.getAuthenticatorData().getSignCount();
+        stored.setSignatureCount(Math.max(stored.getSignatureCount(), presented));
         passkeyRepository.save(stored);
 
         Device device = deviceRepository.findById(stored.getDeviceId())

@@ -61,8 +61,8 @@ async function passkeyLogin() {
       <p class="eyebrow">Cross-device delivery</p>
       <h1 class="brand">Genesis Drop</h1>
       <p class="lede">
-        Sign in on every machine you use. Each device is identified by its own passkey, so the same
-        laptop always keeps the same ID.
+        Sign in on every machine you use. Passkeys can live on this computer, your phone, a security
+        key or a password manager — and each browser keeps its own stable device ID.
       </p>
       <div class="orbit" aria-hidden="true">
         <span class="node n1"></span>
@@ -123,7 +123,8 @@ async function passkeyLogin() {
           Log in with passkey
         </button>
         <p v-if="mode === 'register'" class="hint muted">
-          After creating your account you’ll be asked to register a passkey for this device.
+          After creating your account you’ll set up a passkey — on this computer, on your phone via QR
+          code, or in your password manager.
         </p>
       </form>
     </section>

@@ -1,13 +1,19 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
+import { hasPlatformAuthenticator } from '@/lib/webauthn'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
 const router = useRouter()
 const busy = ref(false)
 const error = ref<string | null>(null)
+const platformAvailable = ref(true)
+
+onMounted(async () => {
+  platformAvailable.value = await hasPlatformAuthenticator()
+})
 
 async function addPasskey() {
   busy.value = true
@@ -45,19 +51,25 @@ function logout() {
   <main class="shell setup">
     <section class="panel card">
       <p class="eyebrow">Device identity</p>
-      <h1 class="brand">Bind a passkey</h1>
+      <h1 class="brand">Set up this browser</h1>
       <p class="lede muted">
-        Each device gets one passkey and one stable ID. New accounts must create a passkey here;
-        returning accounts can unlock with a passkey already saved on this machine, or add a new
-        one for this browser.
+        Confirm it’s you with a passkey to register this browser as one of your devices. The passkey
+        can be on this computer, on your phone (scan a QR code), on a security key, or in a password
+        manager.
+      </p>
+      <p v-if="!platformAvailable" class="hint">
+        This computer has no built-in passkey support (common on Linux). In the browser prompt,
+        choose <strong>Use a phone or tablet</strong> and scan the QR code, insert a security key,
+        or save the passkey in a password manager such as Google Password Manager, Bitwarden,
+        1Password or Proton Pass.
       </p>
       <p v-if="error" class="error">{{ error }}</p>
       <div class="actions">
         <button class="btn" type="button" :disabled="busy" @click="addPasskey">
-          {{ busy ? 'Waiting for authenticator…' : 'Create passkey for this device' }}
+          {{ busy ? 'Waiting for authenticator…' : 'Create a passkey (this device, phone via QR, or password manager)' }}
         </button>
         <button class="btn secondary" type="button" :disabled="busy" @click="useExisting">
-          Use existing passkey on this device
+          Use an existing passkey
         </button>
         <button class="btn secondary" type="button" :disabled="busy" @click="logout">Log out</button>
       </div>
@@ -101,5 +113,12 @@ function logout() {
 
 .error {
   color: #9b2c2c;
+}
+
+.hint {
+  padding: 0.75rem 1rem;
+  border-radius: 12px;
+  background: rgba(196, 92, 38, 0.1);
+  font-size: 0.95rem;
 }
 </style>

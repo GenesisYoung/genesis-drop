@@ -9,12 +9,28 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+import com.webauthn4j.util.exception.WebAuthnException;
+
+import lombok.extern.slf4j.Slf4j;
+
 @RestControllerAdvice
+@Slf4j
 public class AuthExceptionHandler {
 
     @ExceptionHandler(AuthenticationException.class)
     public ProblemDetail handleAuthentication(AuthenticationException ex) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, ex.getMessage());
+    }
+
+    /**
+     * A failed WebAuthn ceremony (bad signature, wrong origin / RP ID, replayed or
+     * rolled-back counter, tampered clientDataJSON...). Previously these escaped as
+     * HTTP 500. The specific reason is not returned to the client.
+     */
+    @ExceptionHandler(WebAuthnException.class)
+    public ProblemDetail handleWebAuthn(WebAuthnException ex) {
+        log.info("WebAuthn verification failed: {}", ex.getClass().getSimpleName());
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, "Passkey verification failed");
     }
 
     @ExceptionHandler(UsernameAlreadyExistsException.class)

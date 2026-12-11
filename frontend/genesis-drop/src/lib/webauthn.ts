@@ -55,6 +55,8 @@ export function detectDeviceName() {
   if (/Android/.test(ua)) return 'Android Browser'
   if (/Mac/.test(ua)) return 'Mac Browser'
   if (/Windows/.test(ua)) return 'Windows Browser'
+  if (/CrOS/.test(ua)) return 'ChromeOS Browser'
+  if (/Linux/.test(ua)) return 'Linux Browser'
   return 'Web Browser'
 }
 
@@ -63,24 +65,45 @@ export function detectDeviceType() {
   return 1
 }
 
+const NO_AUTHENTICATOR_HINT =
+  'No passkey provider answered. On Linux there is no built-in authenticator: choose "Use a phone or tablet" to scan a QR code, use a security key, or use a password manager (Google Password Manager in Chrome, Bitwarden, 1Password, Proton Pass). You can also approve this browser from a device you are already signed in on.'
+
 export function describeWebAuthnError(error: unknown): string {
   if (!(error instanceof Error)) return 'Passkey operation failed'
   const message = error.message || ''
   const name = 'name' in error ? String((error as DOMException).name) : ''
-  if (
-    name === 'SecurityError' ||
-    /operation is insecure/i.test(message) ||
-    /publickeycredential/i.test(message)
-  ) {
-    if (!window.isSecureContext) {
-      return 'Passkeys require HTTPS (or localhost). Open Genesis Drop over https:// and try again.'
-    }
-    return `Passkeys failed in this browser context (${window.location.host}). Make sure you are on HTTPS and retry — the server should now match this domain automatically.`
+  if (typeof window !== 'undefined' && !window.isSecureContext) {
+    return 'Passkeys require HTTPS (or localhost). Open Genesis Drop over https:// and try again.'
+  }
+  if (name === 'SecurityError' || /operation is insecure/i.test(message)) {
+    return `This page's address (${window.location.host}) is not allowed to use passkeys for Genesis Drop. Open the official address and retry.`
+  }
+  if (name === 'NotSupportedError' || /not supported|no available authenticator|no authenticator/i.test(message)) {
+    return NO_AUTHENTICATOR_HINT
+  }
+  if (name === 'InvalidStateError') {
+    return 'This passkey provider already holds a passkey for your account. Use "Use an existing passkey" instead, or pick a different provider.'
   }
   if (name === 'NotAllowedError') {
-    return 'Passkey prompt was cancelled or timed out.'
+    return 'The passkey prompt was cancelled or timed out. If no prompt appeared, this browser may have no passkey provider. ' + NO_AUTHENTICATOR_HINT
+  }
+  if (name === 'AbortError') {
+    return 'The passkey prompt was closed.'
+  }
+  if (typeof PublicKeyCredential === 'undefined') {
+    return 'This browser does not support passkeys. Use a current Chrome, Edge, Firefox or Safari.'
   }
   return message || 'Passkey operation failed'
+}
+
+/** True when the OS has a built-in authenticator (Touch ID, Windows Hello, Android/iOS). False on most Linux desktops. */
+export async function hasPlatformAuthenticator(): Promise<boolean> {
+  try {
+    if (typeof PublicKeyCredential === 'undefined') return false
+    return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()
+  } catch {
+    return false
+  }
 }
 
 export async function createPasskey(publicKey: Record<string, unknown>) {
