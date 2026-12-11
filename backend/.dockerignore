@@ -1,0 +1,13 @@
+# Only gradle files and src/main are needed to build the image.
+.gradle/
+build/
+data/
+bin/
+out/
+src/test/
+*.log
+.env
+.env.*
+compose.yaml
+Dockerfile
+.dockerignore

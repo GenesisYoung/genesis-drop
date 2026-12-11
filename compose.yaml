@@ -1,0 +1,90 @@
+# Genesis Drop production stack. See deploy/README.md before the first start.
+#
+# - frontend: nginx serving the SPA and proxying /api and /ws; the only published
+#   port, bound to 127.0.0.1 for the host's TLS reverse proxy.
+# - backend: Spring Boot on 8100, reachable only on the internal network.
+# - The database is the shared MySQL container (genesis-mysql) on the external
+#   network ${SHARED_DB_NETWORK}; this stack does not run its own MySQL.
+#
+# Every secret comes from .env (copy .env.example). Nothing secret belongs in this file.
+name: genesis-drop
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  backend:
+    build:
+      context: ./backend
+    image: genesis-drop-backend:local
+    env_file:
+      - path: .env
+        required: true
+    environment:
+      MYSQL_HOST: ${MYSQL_HOST:-genesis-mysql}
+      MYSQL_PORT: ${MYSQL_PORT:-3306}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-genesis_drop}
+      DB_USER: ${DB_USER:-genesis_drop}
+      TEMPORARY_FILE_PATH: /tmp/genesis-drop
+      # ~4 GB host shared with other stacks: heap = 70% of mem_limit.
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError"
+    volumes:
+      - transfer-data:/tmp/genesis-drop
+    networks:
+      - internal
+      - shared-db
+    # Not published: only the frontend container talks to it.
+    expose:
+      - "8100"
+    mem_limit: 768m
+    cpus: 1.5
+    pids_limit: 512
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8100/actuator/health/readiness"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+    logging: *logging
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend/genesis-drop
+    image: genesis-drop-frontend:local
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - internal
+    mem_limit: 96m
+    cpus: 0.5
+    pids_limit: 64
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+    restart: unless-stopped
+
+networks:
+  internal: {}
+  shared-db:
+    external: true
+    name: ${SHARED_DB_NETWORK:-genesis-shared}
+
+volumes:
+  # Staged transfers (files waiting for an offline device), kept for TRANSFER_RETENTION.
+  transfer-data: {}
