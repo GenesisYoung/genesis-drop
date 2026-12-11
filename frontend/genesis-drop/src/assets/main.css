@@ -126,3 +126,105 @@
     opacity: 1;
   }
 }
+
+/* ---- shared by the home components ------------------------------------------ */
+
+.eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--ember);
+}
+
+.btn.danger {
+  background: transparent;
+  color: #8f2f2f;
+  border: 1px solid rgba(143, 47, 47, 0.28);
+  padding: 0.45rem 0.8rem;
+}
+
+.btn.danger:hover {
+  background: rgba(143, 47, 47, 0.08);
+  color: #8f2f2f;
+}
+
+a.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+.card-section {
+  padding: 1.25rem;
+  display: grid;
+  gap: 0.85rem;
+  align-content: start;
+}
+
+.card-section h2 {
+  font-family: var(--font-display);
+  font-size: 1.45rem;
+}
+
+.card-section h3 {
+  font-size: 0.95rem;
+}
+
+.section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.row-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.item-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.65rem;
+}
+
+.item-list > li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.8rem;
+  align-items: center;
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.item-list > li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.banner {
+  padding: 0.7rem 1rem;
+  border-radius: 12px;
+}
+
+.banner.ok {
+  background: rgba(47, 154, 114, 0.12);
+}
+
+.banner.bad {
+  background: rgba(155, 44, 44, 0.1);
+  color: #9b2c2c;
+}
+
+.presence {
+  display: inline-flex;
+  gap: 0.45rem;
+  align-items: center;
+  font-weight: 600;
+}

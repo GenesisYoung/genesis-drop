@@ -1,6 +1,6 @@
 import { onUnmounted, watch } from 'vue'
 
-import { getToken } from '@/api/client'
+import { ApiError, api, saveBlob } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useSessionStore } from '@/stores/session'
 import type { TransferResponse, WsEnvelope } from '@/types/api'
@@ -19,9 +19,10 @@ let socket: WebSocket | null = null
 let pendingMeta: MetaPayload | null = null
 let reconnectTimer: number | null = null
 
-function wsUrl(token: string, deviceId: string) {
+/** The socket authenticates with a short-lived single-use ticket, never the access token. */
+function wsUrl(ticket: string) {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-  return `${proto}://${location.host}/ws?token=${encodeURIComponent(token)}&deviceId=${encodeURIComponent(deviceId)}`
+  return `${proto}://${location.host}/ws?ticket=${encodeURIComponent(ticket)}`
 }
 
 export function useDeviceSocket() {
@@ -43,15 +44,20 @@ export function useDeviceSocket() {
 
   async function connect() {
     disconnect()
-    const token = getToken()
-    if (!auth.isAuthenticated || !token || auth.needsPasskey) return
-    let deviceId: string
+    if (!auth.isAuthenticated || auth.needsDevice) return
+    let ticket: string
     try {
-      deviceId = await session.ensureDevice()
-    } catch {
+      ticket = (await api.wsTicket()).ticket
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) {
+        // This device was revoked elsewhere, or the session ended.
+        await auth.handleDeviceRevoked()
+        return
+      }
+      scheduleReconnect()
       return
     }
-    const ws = new WebSocket(wsUrl(token, deviceId))
+    const ws = new WebSocket(wsUrl(ticket))
     socket = ws
 
     ws.binaryType = 'arraybuffer'
@@ -70,13 +76,17 @@ export function useDeviceSocket() {
     }
     ws.onclose = () => {
       session.socketConnected = false
-      session.statusMessage = 'Socket disconnected — retrying…'
-      if (auth.isAuthenticated) {
-        reconnectTimer = window.setTimeout(() => {
-          void connect()
-        }, 2000)
-      }
+      session.statusMessage = 'Connection lost. Reconnecting…'
+      scheduleReconnect()
     }
+  }
+
+  function scheduleReconnect() {
+    if (!auth.isAuthenticated || auth.needsDevice || reconnectTimer) return
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = null
+      void connect()
+    }, 3000)
   }
 
   function handleText(message: WsEnvelope) {
@@ -114,20 +124,15 @@ export function useDeviceSocket() {
       fromDeviceId: pendingMeta.fromDeviceId,
     })
     // Auto-download for convenience
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = pendingMeta.fileName
-    a.click()
-    URL.revokeObjectURL(url)
+    saveBlob(blob, pendingMeta.fileName)
     pendingMeta = null
     void session.refreshTransfers()
   }
 
   watch(
-    () => [auth.isAuthenticated, auth.needsPasskey] as const,
-    ([authed, needsPasskey]) => {
-      if (authed && !needsPasskey) void connect()
+    () => [auth.isAuthenticated, auth.needsDevice] as const,
+    ([authed, needsDevice]) => {
+      if (authed && !needsDevice) void connect()
       else {
         disconnect()
         if (!authed) session.clearSessionLocal()

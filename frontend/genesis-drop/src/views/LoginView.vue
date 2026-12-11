@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import { errorMessage } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -11,46 +12,47 @@ const route = useRoute()
 const mode = ref<'login' | 'register'>('login')
 const username = ref('')
 const password = ref('')
-const busy = ref(false)
-const error = ref<string | null>(null)
+const busy = ref<'password' | 'passkey' | null>(null)
+const error = ref<string | null>(auth.consumeNotice())
+
+function redirectTarget() {
+  const redirect = route.query.redirect
+  return typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : '/'
+}
 
 async function goNext() {
-  if (auth.needsPasskey) {
-    await router.replace({ name: 'setup-passkey' })
+  if (auth.needsDevice) {
+    await router.replace({ name: 'setup-device', query: { redirect: redirectTarget() } })
     return
   }
-  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/'
-  await router.replace(redirect)
+  await router.replace(redirectTarget())
 }
 
 async function submit() {
-  busy.value = true
+  busy.value = 'password'
   error.value = null
   try {
-    if (mode.value === 'login') await auth.login(username.value, password.value)
-    else await auth.register(username.value, password.value)
+    if (mode.value === 'login') await auth.login(username.value.trim(), password.value)
+    else await auth.register(username.value.trim(), password.value)
     await goNext()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Something went wrong'
+    error.value = errorMessage(e, 'Something went wrong')
   } finally {
-    busy.value = false
+    busy.value = null
   }
 }
 
+/** Username is optional: without it the browser lists every passkey it has for this site. */
 async function passkeyLogin() {
-  if (!username.value.trim()) {
-    error.value = 'Enter your username first'
-    return
-  }
-  busy.value = true
+  busy.value = 'passkey'
   error.value = null
   try {
-    await auth.loginWithPasskey(username.value.trim())
+    await auth.loginWithPasskey(username.value.trim() || undefined)
     await goNext()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Passkey login failed'
+    error.value = errorMessage(e, 'Passkey sign-in failed')
   } finally {
-    busy.value = false
+    busy.value = null
   }
 }
 </script>
@@ -61,8 +63,9 @@ async function passkeyLogin() {
       <p class="eyebrow">Cross-device delivery</p>
       <h1 class="brand">Genesis Drop</h1>
       <p class="lede">
-        Sign in on every machine you use. Passkeys can live on this computer, your phone, a security
-        key or a password manager — and each browser keeps its own stable device ID.
+        Send files between your own devices. Sign in with a passkey stored on this computer, your
+        phone, a security key or a password manager. Each browser you set up becomes one of your
+        devices.
       </p>
       <div class="orbit" aria-hidden="true">
         <span class="node n1"></span>
@@ -90,7 +93,14 @@ async function passkeyLogin() {
       <form class="form" @submit.prevent="submit">
         <div class="field">
           <label for="username">Username</label>
-          <input id="username" v-model="username" autocomplete="username" required minlength="3" />
+          <input
+            id="username"
+            v-model="username"
+            autocomplete="username webauthn"
+            required
+            minlength="3"
+            maxlength="50"
+          />
         </div>
         <div class="field">
           <label for="password">Password</label>
@@ -101,30 +111,33 @@ async function passkeyLogin() {
             autocomplete="current-password"
             required
             minlength="8"
+            maxlength="72"
           />
         </div>
         <p v-if="error" class="error">{{ error }}</p>
-        <button class="btn" type="submit" :disabled="busy">
+        <button class="btn" type="submit" :disabled="!!busy">
           {{
-            busy
+            busy === 'password'
               ? 'Working…'
               : mode === 'login'
-                ? 'Continue'
-                : 'Create account & set passkey'
+                ? 'Log in with password'
+                : 'Create account'
           }}
         </button>
-        <button
-          v-if="mode === 'login'"
-          class="btn secondary"
-          type="button"
-          :disabled="busy"
-          @click="passkeyLogin"
-        >
-          Log in with passkey
-        </button>
-        <p v-if="mode === 'register'" class="hint muted">
-          After creating your account you’ll set up a passkey — on this computer, on your phone via QR
-          code, or in your password manager.
+        <template v-if="mode === 'login'">
+          <div class="divider"><span>or</span></div>
+          <button class="btn secondary" type="button" :disabled="!!busy" @click="passkeyLogin">
+            {{ busy === 'passkey' ? 'Waiting for your passkey…' : 'Sign in with a passkey' }}
+          </button>
+          <p class="hint muted">
+            No username needed for passkeys. On a computer without built-in passkeys (for example
+            Linux), pick <strong>Use a phone or tablet</strong> in the prompt and scan the QR code, or
+            use your password manager or security key.
+          </p>
+        </template>
+        <p v-else class="hint muted">
+          Next you’ll set up this browser as your first device, with a passkey on this computer, on
+          your phone (QR code) or in your password manager.
         </p>
       </form>
     </section>
@@ -255,5 +268,20 @@ async function passkeyLogin() {
 
 .hint {
   font-size: 0.9rem;
+}
+
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+}
+
+.divider::before,
+.divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--line);
 }
 </style>
