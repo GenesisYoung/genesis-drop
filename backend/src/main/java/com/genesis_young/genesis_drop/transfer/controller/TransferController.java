@@ -1,10 +1,12 @@
 package com.genesis_young.genesis_drop.transfer.controller;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
 import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -24,6 +26,8 @@ import com.genesis_young.genesis_drop.transfer.service.TransferService;
 import com.genesis_young.genesis_drop.transfer.service.TransferService.DownloadPayload;
 import com.genesis_young.genesis_drop.user.entity.User;
 import com.genesis_young.genesis_drop.user.security.AuthInterceptor;
+import com.genesis_young.genesis_drop.user.security.DeviceProofInterceptor;
+import com.genesis_young.genesis_drop.user.security.RequireDeviceProof;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -37,23 +41,27 @@ public class TransferController {
         this.transferService = transferService;
     }
 
+    /** The sender is the device proven by X-Device-Proof; fromDeviceId (if sent) must match it. */
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.ACCEPTED)
+    @RequireDeviceProof
     public TransferResponse transfer(
             HttpServletRequest request,
-            @RequestParam String fromDeviceId,
+            @RequestParam(required = false) String fromDeviceId,
             @RequestParam String toDeviceId,
             @RequestParam("file") MultipartFile file) throws IOException {
         User user = AuthInterceptor.requireUser(request);
-        return transferService.transfer(user.getId(), fromDeviceId, toDeviceId, file);
+        String proven = provenDevice(request, fromDeviceId);
+        return transferService.transfer(user.getId(), proven, toDeviceId, file);
     }
 
     @GetMapping("/pending")
+    @RequireDeviceProof
     public List<TransferResponse> pending(
             HttpServletRequest request,
-            @RequestParam String deviceId) {
+            @RequestParam(required = false) String deviceId) {
         User user = AuthInterceptor.requireUser(request);
-        return transferService.listPendingForDevice(user.getId(), deviceId);
+        return transferService.listPendingForDevice(user.getId(), provenDevice(request, deviceId));
     }
 
     @GetMapping("/history")
@@ -63,24 +71,31 @@ public class TransferController {
     }
 
     @GetMapping("/incoming/{incomingId}/download")
+    @RequireDeviceProof
     public ResponseEntity<Resource> download(
             HttpServletRequest request,
             @PathVariable Long incomingId) throws IOException {
         User user = AuthInterceptor.requireUser(request);
-        DownloadPayload payload = transferService.downloadIncoming(user.getId(), incomingId);
+        DownloadPayload payload = transferService.downloadIncoming(user.getId(),
+                DeviceProofInterceptor.provenDeviceId(request), incomingId);
         return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + payload.fileName() + "\"")
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                        .filename(payload.fileName(), StandardCharsets.UTF_8)
+                        .build()
+                        .toString())
                 .contentType(MediaType.parseMediaType(payload.contentType()))
                 .contentLength(payload.contentLength())
                 .body(payload.resource());
     }
 
     @PostMapping("/incoming/{incomingId}/push")
+    @RequireDeviceProof
     public Map<String, String> push(
             HttpServletRequest request,
             @PathVariable Long incomingId) throws IOException {
         User user = AuthInterceptor.requireUser(request);
-        transferService.pushIncomingOverSocket(user.getId(), incomingId);
+        transferService.pushIncomingOverSocket(user.getId(), DeviceProofInterceptor.provenDeviceId(request),
+                incomingId);
         return Map.of("status", "pushed");
     }
 
@@ -89,6 +104,14 @@ public class TransferController {
     public void deleteIncoming(HttpServletRequest request, @PathVariable Long incomingId) {
         User user = AuthInterceptor.requireUser(request);
         transferService.deleteIncoming(user.getId(), incomingId);
+    }
+
+    private static String provenDevice(HttpServletRequest request, String claimed) {
+        String proven = DeviceProofInterceptor.provenDeviceId(request);
+        if (claimed != null && !claimed.isBlank() && !claimed.equals(proven)) {
+            throw new IllegalArgumentException("Device id does not match the device proof");
+        }
+        return proven;
     }
 
     @DeleteMapping("/history/{recordId}")

@@ -59,7 +59,10 @@ genesis-drop:
     # Base64-encoded HMAC key (>= 256 bits), e.g. `openssl rand -base64 48`.
     # Required: startup fails when it is missing. Only the "dev" profile has a default.
     jwt-secret: ${JWT_SECRET:}
-    token-ttl: ${JWT_TTL:8h}
+    # Short-lived; a bound browser renews its token with a device-key proof
+    # (POST /api/devices/resume) before it expires. Revoking a device ends its
+    # session immediately regardless of the TTL.
+    token-ttl: ${JWT_TTL:1h}
   transfer:
     retention: ${TRANSFER_RETENTION:24h}
     temp-dir: ${TEMPORARY_FILE_PATH:/tmp/genesis-drop}
@@ -72,3 +75,15 @@ genesis-drop:
     # Comma-separated allow-list of browser origins. Requests from any other
     # origin are rejected (the request origin is no longer added automatically).
     origins: ${WEBAUTHN_ORIGINS:https://gdrop.genesis-young.com}
+  security:
+    # Let a password-only session register a passkey (the previous behaviour, and how
+    # Linux users without a platform authenticator get in). Set false once every
+    # account has a passkey or recovery codes; new devices then use pairing/recovery.
+    allow-password-enrollment: ${ALLOW_PASSWORD_ENROLLMENT:true}
+    # Give pre-existing (keyless) devices a device key on their next passkey sign-in.
+    legacy-device-upgrade: ${LEGACY_DEVICE_UPGRADE:true}
+    # Allow device pairing requests without signing in with the password first.
+    pairing-allow-anonymous: ${PAIRING_ALLOW_ANONYMOUS:false}
+    pairing-ttl: ${PAIRING_TTL:5m}
+    recovery-code-count: 10
+    rate-limit-enabled: ${RATE_LIMIT_ENABLED:true}

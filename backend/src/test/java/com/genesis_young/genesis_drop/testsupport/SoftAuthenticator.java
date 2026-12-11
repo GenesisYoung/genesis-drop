@@ -108,6 +108,13 @@ public final class SoftAuthenticator {
         return this;
     }
 
+    /** The bytes the pre-refactor code stored in passkey_credential_tb.attested_credential_data. */
+    public byte[] attestedCredentialData() {
+        EC2COSEKey coseKey = EC2COSEKey.create(keyPair, COSEAlgorithmIdentifier.ES256);
+        return new com.webauthn4j.converter.AttestedCredentialDataConverter(CONVERTER)
+                .convert(new AttestedCredentialData(aaguid, credentialId, coseKey));
+    }
+
     public String credentialIdB64() {
         return Base64UrlUtil.encodeToString(credentialId);
     }

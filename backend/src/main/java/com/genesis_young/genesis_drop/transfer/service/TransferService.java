@@ -188,11 +188,10 @@ public class TransferService {
     public record DownloadPayload(Resource resource, String fileName, String contentType, long contentLength) {
     }
 
+    /** Only the receiving device (proven by its device key) may download a staged file. */
     @Transactional
-    public DownloadPayload downloadIncoming(Long userId, Long incomingId) throws IOException {
-        IncommingTransfer incoming = incomingTransferRepository.findById(incomingId)
-                .orElseThrow(() -> new IllegalArgumentException("Incoming transfer not found"));
-        deviceService.requireOwnedDevice(incoming.getToDeviceId(), userId);
+    public DownloadPayload downloadIncoming(Long userId, String deviceId, Long incomingId) throws IOException {
+        IncommingTransfer incoming = requireIncomingFor(userId, deviceId, incomingId);
         if (incoming.isDelivered()) {
             throw new IllegalArgumentException("Transfer already delivered");
         }
@@ -225,10 +224,8 @@ public class TransferService {
 
     /** Push a staged file over the live socket when the receiver is online. */
     @Transactional
-    public void pushIncomingOverSocket(Long userId, Long incomingId) throws IOException {
-        IncommingTransfer incoming = incomingTransferRepository.findById(incomingId)
-                .orElseThrow(() -> new IllegalArgumentException("Incoming transfer not found"));
-        deviceService.requireOwnedDevice(incoming.getToDeviceId(), userId);
+    public void pushIncomingOverSocket(Long userId, String deviceId, Long incomingId) throws IOException {
+        IncommingTransfer incoming = requireIncomingFor(userId, deviceId, incomingId);
         if (!socketService.isOnline(incoming.getToDeviceId())) {
             throw new IllegalStateException("Receiving device is offline");
         }
@@ -346,11 +343,13 @@ public class TransferService {
         return name.isBlank() ? "unnamed-file" : name;
     }
 
-    public void assertSameUser(Long userId, String deviceId) {
-        try {
-            deviceService.requireOwnedDevice(deviceId, userId);
-        } catch (AuthenticationException ex) {
-            throw ex;
+    private IncommingTransfer requireIncomingFor(Long userId, String deviceId, Long incomingId) {
+        IncommingTransfer incoming = incomingTransferRepository.findById(incomingId)
+                .orElseThrow(() -> new IllegalArgumentException("Incoming transfer not found"));
+        deviceService.requireOwnedDevice(incoming.getToDeviceId(), userId);
+        if (!incoming.getToDeviceId().equals(deviceId)) {
+            throw new IllegalArgumentException("This file was sent to another device");
         }
+        return incoming;
     }
 }

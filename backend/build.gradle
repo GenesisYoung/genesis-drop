@@ -55,6 +55,8 @@ tasks.named('test') {
 		}
 	}
 	systemProperty 'gd.mysql.url', project.findProperty('mysqlUrl') ?: ''
+	systemProperty 'gd.mysql.user', project.findProperty('mysqlUser') ?: ''
+	systemProperty 'gd.mysql.password', project.findProperty('mysqlPassword') ?: ''
 	// Load application.yaml + application-test.yaml (the test file used to shadow the main one).
 	systemProperty 'spring.profiles.active', 'test'
 }

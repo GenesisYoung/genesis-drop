@@ -24,7 +24,9 @@ public final class ApiClient {
     private final MockMvc mvc;
     private String token;
     private final Map<String, String> extraHeaders = new LinkedHashMap<>();
-    private String remoteAddr = "203.0.113.10";
+    // A distinct client address per client so in-memory rate limits do not leak between tests.
+    private String remoteAddr = "10." + RANDOM.nextInt(256) + "." + RANDOM.nextInt(256) + "." + (1 + RANDOM.nextInt(250));
+    private static final java.util.Random RANDOM = new java.util.Random();
 
     public ApiClient(MockMvc mvc) {
         this.mvc = mvc;

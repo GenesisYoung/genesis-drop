@@ -9,9 +9,6 @@ spring:
     hibernate:
       # Same as production: Flyway builds the schema, Hibernate validates it.
       ddl-auto: validate
-  docker:
-    compose:
-      enabled: false
 
 genesis-drop:
   auth:

@@ -12,6 +12,11 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+/**
+ * A WebAuthn credential (passkey). It authenticates the user; it does not identify
+ * a device, because a synced passkey works from many machines. An account may have
+ * many credentials, and a device may be linked to many (or none).
+ */
 @Entity
 @Table(name = "passkey_credential_tb")
 @Data
@@ -27,13 +32,16 @@ public class PasskeyCredential {
     @Column(name = "user_id", nullable = false)
     private Long userId;
 
-    /** Exactly one device per passkey. */
-    @Column(name = "device_id", nullable = false, unique = true)
+    /**
+     * The device the passkey was registered from (informational). Nullable and not
+     * unique: one device may hold several passkeys and a passkey may outlive its device.
+     */
+    @Column(name = "device_id")
     private String deviceId;
 
     /** Serialized AttestedCredentialData (includes COSE public key). */
     @Lob
-    @Column(name = "attested_credential_data", nullable = false)
+    @Column(name = "attested_credential_data", nullable = false, length = 65535)
     private byte[] attestedCredentialData;
 
     @Column(name = "signature_count", nullable = false)
@@ -41,4 +49,30 @@ public class PasskeyCredential {
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
+
+    /** User-editable name, e.g. "iPhone" or "Bitwarden". */
+    @Column(name = "label", length = 100)
+    private String label;
+
+    @Column(name = "last_used_at")
+    private Instant lastUsedAt;
+
+    /** BE flag: the credential may be synced (multi-device). Null for credentials created before this was recorded. */
+    @Column(name = "backup_eligible")
+    private Boolean backupEligible;
+
+    /** BS flag, last seen value: the credential is currently backed up / synced. */
+    @Column(name = "backup_state")
+    private Boolean backupState;
+
+    /** UV flag at registration. */
+    @Column(name = "uv_initialized")
+    private Boolean uvInitialized;
+
+    @Column(name = "aaguid", length = 36)
+    private String aaguid;
+
+    /** Comma-separated transports reported by the browser. Informational only; never sent back as a restriction. */
+    @Column(name = "transports")
+    private String transports;
 }
