@@ -73,10 +73,21 @@ public class TransferService {
         String fileName = sanitizeFileName(file.getOriginalFilename());
         Instant now = Instant.now();
 
-        if (socketService.isOnline(to.getId())) {
+        boolean online = socketService.isOnline(to.getId());
+        if (online && fitsRealtime(file.getSize())) {
             return deliverRealtime(userId, from, to, file, fileName, now);
         }
-        return stageOffline(userId, from, to, file, fileName, now);
+        TransferResponse staged = stageOffline(userId, from, to, file, fileName, now);
+        if (online) {
+            // Too large to push through the socket: tell the receiver it is waiting.
+            socketService.sendPendingTransfers(to.getId(), incomingTransferRepository
+                    .findByToDeviceIdAndDeliveredFalseAndExpiresAtAfter(to.getId(), Instant.now()));
+        }
+        return staged;
+    }
+
+    private boolean fitsRealtime(long size) {
+        return size <= transferProperties.realtimeMaxSize().toBytes();
     }
 
     private TransferResponse deliverRealtime(
@@ -188,11 +199,10 @@ public class TransferService {
     public record DownloadPayload(Resource resource, String fileName, String contentType, long contentLength) {
     }
 
+    /** Only the receiving device (proven by its device key) may download a staged file. */
     @Transactional
-    public DownloadPayload downloadIncoming(Long userId, Long incomingId) throws IOException {
-        IncommingTransfer incoming = incomingTransferRepository.findById(incomingId)
-                .orElseThrow(() -> new IllegalArgumentException("Incoming transfer not found"));
-        deviceService.requireOwnedDevice(incoming.getToDeviceId(), userId);
+    public DownloadPayload downloadIncoming(Long userId, String deviceId, Long incomingId) throws IOException {
+        IncommingTransfer incoming = requireIncomingFor(userId, deviceId, incomingId);
         if (incoming.isDelivered()) {
             throw new IllegalArgumentException("Transfer already delivered");
         }
@@ -225,15 +235,16 @@ public class TransferService {
 
     /** Push a staged file over the live socket when the receiver is online. */
     @Transactional
-    public void pushIncomingOverSocket(Long userId, Long incomingId) throws IOException {
-        IncommingTransfer incoming = incomingTransferRepository.findById(incomingId)
-                .orElseThrow(() -> new IllegalArgumentException("Incoming transfer not found"));
-        deviceService.requireOwnedDevice(incoming.getToDeviceId(), userId);
+    public void pushIncomingOverSocket(Long userId, String deviceId, Long incomingId) throws IOException {
+        IncommingTransfer incoming = requireIncomingFor(userId, deviceId, incomingId);
         if (!socketService.isOnline(incoming.getToDeviceId())) {
             throw new IllegalStateException("Receiving device is offline");
         }
         if (incoming.getExpiresAt().isBefore(Instant.now())) {
             throw new IllegalArgumentException("Transfer has expired");
+        }
+        if (!fitsRealtime(incoming.getFileSize())) {
+            throw new IllegalArgumentException("This file is too large to push; download it instead");
         }
 
         byte[] bytes = Files.readAllBytes(Path.of(incoming.getFilePath()));
@@ -346,11 +357,13 @@ public class TransferService {
         return name.isBlank() ? "unnamed-file" : name;
     }
 
-    public void assertSameUser(Long userId, String deviceId) {
-        try {
-            deviceService.requireOwnedDevice(deviceId, userId);
-        } catch (AuthenticationException ex) {
-            throw ex;
+    private IncommingTransfer requireIncomingFor(Long userId, String deviceId, Long incomingId) {
+        IncommingTransfer incoming = incomingTransferRepository.findById(incomingId)
+                .orElseThrow(() -> new IllegalArgumentException("Incoming transfer not found"));
+        deviceService.requireOwnedDevice(incoming.getToDeviceId(), userId);
+        if (!incoming.getToDeviceId().equals(deviceId)) {
+            throw new IllegalArgumentException("This file was sent to another device");
         }
+        return incoming;
     }
 }

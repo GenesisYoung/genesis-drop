@@ -1,48 +1,65 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
-import { api, getStoredDeviceId, setStoredDeviceId } from '@/api/client'
+import { api } from '@/api/client'
+import { useAuthStore } from '@/stores/auth'
 import type { DeviceResponse, TransferResponse } from '@/types/api'
 
+export interface InboundFile {
+  fileName: string
+  blob: Blob
+  fromDeviceId?: string
+}
+
+/** Devices and transfers of the signed-in user, from this device's point of view. */
 export const useSessionStore = defineStore('session', () => {
+  const auth = useAuthStore()
+
   const devices = ref<DeviceResponse[]>([])
-  const currentDeviceId = ref<string | null>(getStoredDeviceId())
   const pending = ref<TransferResponse[]>([])
   const history = ref<TransferResponse[]>([])
-  const inboundFiles = ref<{ fileName: string; blob: Blob; fromDeviceId?: string }[]>([])
+  const inboundFiles = ref<InboundFile[]>([])
   const socketConnected = ref(false)
   const statusMessage = ref<string | null>(null)
+  const loadingDevices = ref(false)
+  const loadingTransfers = ref(false)
 
+  const currentDeviceId = computed(() => auth.deviceId)
   const currentDevice = computed(() => devices.value.find((d) => d.id === currentDeviceId.value) ?? null)
   const otherDevices = computed(() => devices.value.filter((d) => d.id !== currentDeviceId.value))
 
-  async function ensureDevice() {
-    devices.value = await api.listDevices()
-    const stored = getStoredDeviceId()
-    if (stored && devices.value.some((d) => d.id === stored)) {
-      currentDeviceId.value = stored
-      return stored
-    }
-    currentDeviceId.value = null
-    setStoredDeviceId(null)
-    throw new Error('This browser is not bound to a passkey device yet')
-  }
-
   async function refreshDevices() {
-    devices.value = await api.listDevices()
+    loadingDevices.value = true
+    try {
+      devices.value = await api.listDevices()
+    } finally {
+      loadingDevices.value = false
+    }
   }
 
   async function refreshTransfers() {
     if (!currentDeviceId.value) return
-    pending.value = await api.pending(currentDeviceId.value)
-    history.value = await api.history()
+    loadingTransfers.value = true
+    try {
+      const [p, h] = await Promise.all([api.pending(), api.history()])
+      pending.value = p
+      history.value = h
+    } finally {
+      loadingTransfers.value = false
+    }
   }
 
-  async function removeDevice(deviceId: string) {
-    await api.deleteDevice(deviceId)
-    if (currentDeviceId.value === deviceId) {
-      currentDeviceId.value = null
-      setStoredDeviceId(null)
+  async function renameDevice(deviceId: string, name: string) {
+    const updated = await api.renameDevice(deviceId, name)
+    devices.value = devices.value.map((d) => (d.id === deviceId ? updated : d))
+  }
+
+  async function removeDevice(deviceId: string, revokeCredentials = false) {
+    await api.revokeDevice(deviceId, revokeCredentials)
+    if (deviceId === currentDeviceId.value) {
+      // Removing this browser also ends its session (the token names the device).
+      await auth.handleDeviceRevoked()
+      return
     }
     await refreshDevices()
   }
@@ -69,7 +86,7 @@ export const useSessionStore = defineStore('session', () => {
     pending.value = list
   }
 
-  function addInboundFile(file: { fileName: string; blob: Blob; fromDeviceId?: string }) {
+  function addInboundFile(file: InboundFile) {
     inboundFiles.value = [file, ...inboundFiles.value]
   }
 
@@ -79,22 +96,24 @@ export const useSessionStore = defineStore('session', () => {
     history.value = []
     inboundFiles.value = []
     socketConnected.value = false
-    currentDeviceId.value = getStoredDeviceId()
+    statusMessage.value = null
   }
 
   return {
     devices,
-    currentDeviceId,
     pending,
     history,
     inboundFiles,
     socketConnected,
     statusMessage,
+    loadingDevices,
+    loadingTransfers,
+    currentDeviceId,
     currentDevice,
     otherDevices,
-    ensureDevice,
     refreshDevices,
     refreshTransfers,
+    renameDevice,
     removeDevice,
     removeIncoming,
     removeHistory,

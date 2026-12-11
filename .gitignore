@@ -53,6 +53,10 @@ spring-shell.log
 .env.*
 !.env.example
 
+# ---- Database backups (deploy/export-auth-tables.sh) ---------
+backup/
+*.sql.gz
+
 # ---- Local file storage / uploads ----------------------------
 tmp/
 temp/

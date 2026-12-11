@@ -9,7 +9,9 @@ import com.genesis_young.genesis_drop.user.entity.Device;
 
 public interface DeviceRepository extends JpaRepository<Device, String> {
 
-    List<Device> findByUserIdOrderByDeviceNameAsc(Long userId);
+    List<Device> findByUserIdAndRevokedAtIsNullOrderByDeviceNameAsc(Long userId);
 
-    Optional<Device> findByIdAndUserId(String id, Long userId);
+    Optional<Device> findByIdAndUserIdAndRevokedAtIsNull(String id, Long userId);
+
+    long countByUserIdAndRevokedAtIsNull(Long userId);
 }

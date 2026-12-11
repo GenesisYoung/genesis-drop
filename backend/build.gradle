@@ -1,6 +1,5 @@
 plugins {
 	id 'java'
-	id 'war'
 	id 'org.springframework.boot' version '4.2.0'
 	id 'io.spring.dependency-management' version '1.1.7'
 }
@@ -19,30 +18,50 @@ repositories {
 }
 
 dependencies {
-	implementation 'org.springframework.boot:spring-boot-starter-data-jdbc'
 	implementation 'org.springframework.boot:spring-boot-starter-webmvc'
-	compileOnly 'org.projectlombok:lombok'
-	developmentOnly 'org.springframework.boot:spring-boot-docker-compose'
+	implementation 'org.springframework.boot:spring-boot-starter-websocket'
+	implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
+	implementation 'org.springframework.boot:spring-boot-starter-validation'
+	implementation 'org.springframework.boot:spring-boot-starter-actuator'
+	implementation 'org.springframework.boot:spring-boot-starter-flyway'
+	implementation 'org.flywaydb:flyway-mysql'
+	implementation 'org.springframework.security:spring-security-crypto'
+	implementation 'com.github.ben-manes.caffeine:caffeine'
+	implementation 'io.jsonwebtoken:jjwt-api:0.12.6'
+	implementation 'com.webauthn4j:webauthn4j-core:0.29.5.RELEASE'
+	runtimeOnly 'io.jsonwebtoken:jjwt-impl:0.12.6'
+	runtimeOnly 'io.jsonwebtoken:jjwt-jackson:0.12.6'
 	runtimeOnly 'com.mysql:mysql-connector-j'
+
+	compileOnly 'org.projectlombok:lombok'
 	annotationProcessor 'org.projectlombok:lombok'
-	providedRuntime 'org.springframework.boot:spring-boot-starter-tomcat-runtime'
-	testImplementation 'org.springframework.boot:spring-boot-starter-data-jdbc-test'
+
+	// H2 is for tests and for `./gradlew bootRun` with the "dev" profile only;
+	// it is not packaged into the production jar.
+	developmentOnly 'com.h2database:h2'
+	testRuntimeOnly 'com.h2database:h2'
+
 	testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 	testCompileOnly 'org.projectlombok:lombok'
-	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 	testAnnotationProcessor 'org.projectlombok:lombok'
-    implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
-    runtimeOnly 'com.h2database:h2'
-    implementation 'org.springframework.boot:spring-boot-starter-validation'
-    implementation 'org.springframework.security:spring-security-crypto'
-    implementation 'io.jsonwebtoken:jjwt-api:0.12.6'
-    runtimeOnly 'io.jsonwebtoken:jjwt-impl:0.12.6'
-    runtimeOnly 'io.jsonwebtoken:jjwt-jackson:0.12.6'
-	implementation("org.springframework.boot:spring-boot-starter-websocket")
-	implementation 'com.webauthn4j:webauthn4j-core:0.29.5.RELEASE'
-
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 tasks.named('test') {
-	useJUnitPlatform()
+	useJUnitPlatform {
+		// Tests tagged "mysql" need a real MySQL (see deploy/README.md); run with -PwithMysql.
+		if (!project.hasProperty('withMysql')) {
+			excludeTags 'mysql'
+		}
+	}
+	systemProperty 'gd.mysql.url', project.findProperty('mysqlUrl') ?: ''
+	systemProperty 'gd.mysql.user', project.findProperty('mysqlUser') ?: ''
+	systemProperty 'gd.mysql.password', project.findProperty('mysqlPassword') ?: ''
+	// Load application.yaml + application-test.yaml (the test file used to shadow the main one).
+	systemProperty 'spring.profiles.active', 'test'
+}
+
+// Only the executable jar is needed (Docker); skip the plain jar.
+tasks.named('jar') {
+	enabled = false
 }

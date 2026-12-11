@@ -115,4 +115,27 @@ class TransferServiceTest {
         verify(incomingRepo, never()).save(any());
         verify(socketService).sendBinaryToDevice(eq("to"), any());
     }
+
+    @Test
+    void largeFileIsStagedEvenWhenReceiverIsOnline() throws Exception {
+        transferService = new TransferService(deviceService, incomingRepo, recordRepo, socketService,
+                new TransferProperties(Duration.ofHours(24), tempDir, org.springframework.util.unit.DataSize.ofBytes(4)));
+        when(deviceService.requireOwnedDevice("from", 1L)).thenReturn(device("from", "Laptop"));
+        when(deviceService.requireOwnedDevice("to", 1L)).thenReturn(device("to", "Phone"));
+        when(socketService.isOnline("to")).thenReturn(true);
+        when(incomingRepo.save(any())).thenAnswer(inv -> {
+            IncommingTransfer t = inv.getArgument(0);
+            t.setId(11L);
+            return t;
+        });
+        when(recordRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        MockMultipartFile file = new MockMultipartFile("file", "big.bin", "application/octet-stream",
+                new byte[] { 1, 2, 3, 4, 5 });
+        TransferResponse response = transferService.transfer(1L, "from", "to", file);
+
+        assertThat(response.deliveryMode()).isEqualTo("staged");
+        verify(socketService, never()).sendBinaryToDevice(eq("to"), any());
+        verify(socketService).sendPendingTransfers(eq("to"), any());
+    }
 }

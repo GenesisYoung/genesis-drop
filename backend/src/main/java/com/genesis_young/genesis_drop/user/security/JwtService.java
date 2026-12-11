@@ -18,14 +18,26 @@ import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
 
-/** Issues and verifies HMAC-signed JWT access tokens. */
+/**
+ * Issues and verifies HMAC-signed JWT access tokens.
+ *
+ * <p>Claims: {@code sub} = user id, {@code did} = device id (only after this browser
+ * proved possession of its device key), {@code amr} = how the session was
+ * authenticated ({@link AuthMethod}).
+ */
 @Service
 public class JwtService {
 
     public record IssuedToken(String token, Instant expiresAt) {
     }
 
+    /** Verified token contents. {@code deviceId} is null until the browser is bound. */
+    public record TokenClaims(Long userId, String deviceId, AuthMethod method) {
+    }
+
     private static final String USERNAME_CLAIM = "username";
+    private static final String DEVICE_CLAIM = "did";
+    private static final String METHOD_CLAIM = "amr";
 
     private final SecretKey key;
     private final AuthProperties properties;
@@ -35,25 +47,30 @@ public class JwtService {
     public JwtService(AuthProperties properties) {
         this.properties = properties;
         this.clock = Clock.systemUTC();
+        if (properties.jwtSecret() == null || properties.jwtSecret().isBlank()) {
+            throw new IllegalStateException("JWT_SECRET is not set. Generate one with `openssl rand -base64 48` "
+                    + "and put it in .env; for local development run with SPRING_PROFILES_ACTIVE=dev.");
+        }
         // hmacShaKeyFor rejects keys shorter than 256 bits.
         this.key = Keys.hmacShaKeyFor(Decoders.BASE64.decode(properties.jwtSecret()));
     }
 
-    public IssuedToken issue(User user) {
+    public IssuedToken issue(User user, String deviceId, AuthMethod method) {
         Instant now = clock.instant();
         Instant expiresAt = now.plus(properties.tokenTtl());
-        String token = Jwts.builder()
+        var builder = Jwts.builder()
                 .subject(String.valueOf(user.getId()))
                 .claim(USERNAME_CLAIM, user.getUsername())
+                .claim(METHOD_CLAIM, method.claim())
                 .issuedAt(Date.from(now))
-                .expiration(Date.from(expiresAt))
-                .signWith(key)
-                .compact();
-        return new IssuedToken(token, expiresAt);
+                .expiration(Date.from(expiresAt));
+        if (deviceId != null) {
+            builder.claim(DEVICE_CLAIM, deviceId);
+        }
+        return new IssuedToken(builder.signWith(key).compact(), expiresAt);
     }
 
-    /** @return the user id the token was issued for */
-    public Long verify(String token) {
+    public TokenClaims verify(String token) {
         try {
             Claims claims = Jwts.parser()
                     .verifyWith(key)
@@ -61,7 +78,10 @@ public class JwtService {
                     .build()
                     .parseSignedClaims(token)
                     .getPayload();
-            return Long.valueOf(claims.getSubject());
+            return new TokenClaims(
+                    Long.valueOf(claims.getSubject()),
+                    claims.get(DEVICE_CLAIM, String.class),
+                    AuthMethod.fromClaim(claims.get(METHOD_CLAIM, String.class)));
         } catch (JwtException | IllegalArgumentException ex) {
             throw new AuthenticationException("Invalid or expired token");
         }

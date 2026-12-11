@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.CloseStatus;
@@ -17,6 +18,7 @@ import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorato
 import com.genesis_young.genesis_drop.storage.entity.IncommingTransfer;
 import com.genesis_young.genesis_drop.transfer.dto.TransferResponse;
 import com.genesis_young.genesis_drop.transfer.dto.WsMessage;
+import com.genesis_young.genesis_drop.user.event.DeviceRevokedEvent;
 import com.genesis_young.genesis_drop.user.service.DeviceService;
 
 import lombok.RequiredArgsConstructor;
@@ -92,6 +94,19 @@ public class SocketService extends AbstractWebSocketHandler {
         } catch (Exception e) {
             log.error("Failed to parse message from device {}: {}", session.getAttributes().get("deviceId"),
                     message.getPayload(), e);
+        }
+    }
+
+    /** Close the live socket of a device that was just revoked. */
+    @EventListener
+    public void onDeviceRevoked(DeviceRevokedEvent event) {
+        WebSocketSession session = sessions.remove(event.deviceId());
+        if (session != null) {
+            try {
+                session.close(CloseStatus.POLICY_VIOLATION.withReason("Device revoked"));
+            } catch (IOException e) {
+                log.debug("Closing socket of revoked device {} failed", event.deviceId(), e);
+            }
         }
     }
 

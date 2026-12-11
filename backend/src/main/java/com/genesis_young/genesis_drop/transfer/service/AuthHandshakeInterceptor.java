@@ -11,18 +11,21 @@ import org.springframework.web.socket.WebSocketHandler;
 import org.springframework.web.socket.server.HandshakeInterceptor;
 
 import com.genesis_young.genesis_drop.user.entity.Device;
-import com.genesis_young.genesis_drop.user.entity.User;
-import com.genesis_young.genesis_drop.user.service.AuthenticationService;
 import com.genesis_young.genesis_drop.user.service.DeviceService;
 
+/**
+ * Accepts the WebSocket upgrade only with a valid one-time ticket
+ * ({@link WsTicketService}); the ticket already proves user and device. A bare
+ * {@code deviceId} or {@code token} query parameter is no longer accepted.
+ */
 @Component
 public class AuthHandshakeInterceptor implements HandshakeInterceptor {
 
-    private final AuthenticationService authenticationService;
+    private final WsTicketService ticketService;
     private final DeviceService deviceService;
 
-    public AuthHandshakeInterceptor(AuthenticationService authenticationService, DeviceService deviceService) {
-        this.authenticationService = authenticationService;
+    public AuthHandshakeInterceptor(WsTicketService ticketService, DeviceService deviceService) {
+        this.ticketService = ticketService;
         this.deviceService = deviceService;
     }
 
@@ -32,15 +35,14 @@ public class AuthHandshakeInterceptor implements HandshakeInterceptor {
         if (!(request instanceof ServletServerHttpRequest servletRequest)) {
             return false;
         }
-        String token = servletRequest.getServletRequest().getParameter("token");
-        String deviceId = servletRequest.getServletRequest().getParameter("deviceId");
-        if (token == null || token.isBlank() || deviceId == null || deviceId.isBlank()) {
+        String ticket = servletRequest.getServletRequest().getParameter("ticket");
+        var claimed = ticketService.consume(ticket);
+        if (claimed.isEmpty()) {
             return false;
         }
         try {
-            User user = authenticationService.authenticate(token.trim());
-            Device device = deviceService.requireOwnedDevice(deviceId.trim(), user.getId());
-            attributes.put("userId", user.getId());
+            Device device = deviceService.requireOwnedDevice(claimed.get().deviceId(), claimed.get().userId());
+            attributes.put("userId", device.getUserId());
             attributes.put("deviceId", device.getId());
             return true;
         } catch (RuntimeException ex) {
