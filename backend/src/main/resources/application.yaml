@@ -33,9 +33,6 @@ spring:
     multipart:
       max-file-size: 512MB
       max-request-size: 512MB
-  docker:
-    compose:
-      enabled: false
 
 server:
   port: ${PORT:8100}
@@ -66,6 +63,9 @@ genesis-drop:
   transfer:
     retention: ${TRANSFER_RETENTION:24h}
     temp-dir: ${TEMPORARY_FILE_PATH:/tmp/genesis-drop}
+    # Files up to this size go straight over the WebSocket (held in memory once);
+    # larger ones are staged and downloaded over HTTP.
+    realtime-max-size: ${TRANSFER_REALTIME_MAX_SIZE:32MB}
   webauthn:
     # "auto" derives the RP ID from the (allow-listed) browser origin, so both
     # https://gdrop.genesis-young.com and http://localhost:3000 work. Set an explicit

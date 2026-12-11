@@ -73,10 +73,21 @@ public class TransferService {
         String fileName = sanitizeFileName(file.getOriginalFilename());
         Instant now = Instant.now();
 
-        if (socketService.isOnline(to.getId())) {
+        boolean online = socketService.isOnline(to.getId());
+        if (online && fitsRealtime(file.getSize())) {
             return deliverRealtime(userId, from, to, file, fileName, now);
         }
-        return stageOffline(userId, from, to, file, fileName, now);
+        TransferResponse staged = stageOffline(userId, from, to, file, fileName, now);
+        if (online) {
+            // Too large to push through the socket: tell the receiver it is waiting.
+            socketService.sendPendingTransfers(to.getId(), incomingTransferRepository
+                    .findByToDeviceIdAndDeliveredFalseAndExpiresAtAfter(to.getId(), Instant.now()));
+        }
+        return staged;
+    }
+
+    private boolean fitsRealtime(long size) {
+        return size <= transferProperties.realtimeMaxSize().toBytes();
     }
 
     private TransferResponse deliverRealtime(
@@ -231,6 +242,9 @@ public class TransferService {
         }
         if (incoming.getExpiresAt().isBefore(Instant.now())) {
             throw new IllegalArgumentException("Transfer has expired");
+        }
+        if (!fitsRealtime(incoming.getFileSize())) {
+            throw new IllegalArgumentException("This file is too large to push; download it instead");
         }
 
         byte[] bytes = Files.readAllBytes(Path.of(incoming.getFilePath()));
