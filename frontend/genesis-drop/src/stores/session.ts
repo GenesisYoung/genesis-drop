@@ -9,6 +9,7 @@ export interface InboundFile {
   fileName: string
   blob: Blob
   fromDeviceId?: string
+  transferId?: number
 }
 
 /** Devices and transfers of the signed-in user, from this device's point of view. */

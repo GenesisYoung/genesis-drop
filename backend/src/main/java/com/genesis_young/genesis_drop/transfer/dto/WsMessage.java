@@ -8,7 +8,7 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 @AllArgsConstructor
 public class WsMessage {
-    /** Message type: PING, PONG, DEVICE_PRESENCE, TRANSFER_META, PENDING_TRANSFERS, SYSTEM */
+    /** Message type: PING, PONG, DEVICE_PRESENCE, TRANSFER_META, TRANSFER_ABORT, TRANSFER_COMPLETE, PENDING_TRANSFERS, SYSTEM */
     private String type;
     /** Target device id for point-to-point pushes */
     private String toDeviceId;

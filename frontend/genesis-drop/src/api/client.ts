@@ -244,14 +244,20 @@ export const api = {
   deleteHistory(recordId: number) {
     return request<void>(`/api/transfers/history/${recordId}`, { method: 'DELETE' })
   },
+  readIncoming(incomingId: number) {
+    return readIncomingBlob(incomingId)
+  },
   async downloadIncoming(incomingId: number, fileName: string) {
-    const res = await send(`/api/transfers/incoming/${incomingId}/download`, { proof: true })
-    const blob = await res.blob()
-    saveBlob(blob, fileName)
+    saveBlob(await readIncomingBlob(incomingId), fileName)
   },
   wsTicket() {
     return post<WsTicket>('/api/ws/ticket', undefined, { proof: true })
   },
+}
+
+async function readIncomingBlob(incomingId: number): Promise<Blob> {
+  const res = await send(`/api/transfers/incoming/${incomingId}/download`, { proof: true })
+  return res.blob()
 }
 
 export function saveBlob(blob: Blob, fileName: string) {
