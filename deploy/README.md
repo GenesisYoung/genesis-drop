@@ -70,7 +70,8 @@ existing passkey".
   `env_file` with `required`.
 - About 1 GB of free RAM for the two containers (limits: backend 768 MB,
   frontend 96 MB), and disk for staged transfers (files up to 512 MB each, kept
-  for 24 hours).
+  for 24 hours). The send screen can send up to 20 files in one action; each
+  file is still its own upload, at the same 512 MB limit.
 - Find the old stack's names; they are used below:
 
   ```bash

@@ -30,7 +30,7 @@ onMounted(async () => {
 })
 
 function showError(message: string) {
-  error.value = message
+  error.value = message || null
 }
 
 function logout() {

@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
@@ -39,6 +40,11 @@ public class TransferService {
     private final TransferRecordRepository transferRecordRepository;
     private final SocketService socketService;
     private final TransferProperties transferProperties;
+    /**
+     * One live delivery at a time per receiving device. META, the binary frame and
+     * COMPLETE/ABORT stay together, so two files cannot be saved under each other's names.
+     */
+    private final ConcurrentHashMap<String, Object> liveLocks = new ConcurrentHashMap<>();
 
     public TransferService(
             DeviceService deviceService,
@@ -93,7 +99,7 @@ public class TransferService {
     private TransferResponse deliverRealtime(
             Long userId, Device from, Device to, MultipartFile file, String fileName, Instant now) throws IOException {
         byte[] bytes = file.getBytes();
-        TransferRecord record = TransferRecord.builder()
+        TransferRecord saved = transferRecordRepository.save(TransferRecord.builder()
                 .userId(userId)
                 .fileName(fileName)
                 .fileSize(file.getSize())
@@ -102,11 +108,10 @@ public class TransferService {
                 .transferStatus(TransferStatus.IN_PROGRESS)
                 .deliveryMode("realtime")
                 .startTime(now)
-                .build();
-        record = transferRecordRepository.save(record);
+                .build());
 
         Map<String, Object> meta = Map.of(
-                "transferId", record.getId(),
+                "transferId", saved.getId(),
                 "fileName", fileName,
                 "fileSize", file.getSize(),
                 "contentType", file.getContentType() == null ? MediaType.APPLICATION_OCTET_STREAM_VALUE
@@ -114,22 +119,53 @@ public class TransferService {
                 "fromDeviceId", from.getId(),
                 "fromDeviceName", from.getDeviceName());
 
-        boolean metaSent = socketService.sendToDevice(to.getId(), WsMessage.of("TRANSFER_META", meta));
-        boolean binarySent = metaSent && socketService.sendBinaryToDevice(to.getId(), bytes);
-
-        if (binarySent) {
-            record.setTransferStatus(TransferStatus.COMPLETED);
-            record.setEndTime(Instant.now());
-            transferRecordRepository.save(record);
-            socketService.sendToDevice(to.getId(), WsMessage.of("TRANSFER_COMPLETE", Map.of(
-                    "transferId", record.getId(),
-                    "fileName", fileName)));
-            return TransferResponse.from(record, null);
+        boolean delivered = pushLive(to.getId(), meta, bytes, () -> {
+            saved.setTransferStatus(TransferStatus.COMPLETED);
+            saved.setEndTime(Instant.now());
+            transferRecordRepository.save(saved);
+        });
+        if (delivered) {
+            return TransferResponse.from(saved, null);
         }
 
         // Receiver dropped mid-flight — fall back to staged storage.
         log.warn("Realtime delivery to {} failed; staging file", to.getId());
-        return stageOffline(userId, from, to, file, fileName, now, record);
+        return stageOffline(userId, from, to, file, fileName, now, saved);
+    }
+
+    /**
+     * Sends one live file as TRANSFER_META, bytes, then TRANSFER_COMPLETE, without
+     * another live file to the same device slipping between them. When the bytes
+     * cannot be sent, TRANSFER_ABORT is sent before the lock is released.
+     */
+    private boolean pushLive(String deviceId, Map<String, Object> meta, byte[] bytes, Runnable beforeComplete) {
+        Object transferId = meta.get("transferId");
+        String fileName = String.valueOf(meta.get("fileName"));
+        synchronized (liveLock(deviceId)) {
+            if (!socketService.sendToDevice(deviceId, WsMessage.of("TRANSFER_META", meta))) {
+                return false;
+            }
+            if (!socketService.sendBinaryToDevice(deviceId, bytes)) {
+                socketService.sendToDevice(deviceId,
+                        WsMessage.of("TRANSFER_ABORT", framePayload(transferId, fileName)));
+                return false;
+            }
+            beforeComplete.run();
+            socketService.sendToDevice(deviceId,
+                    WsMessage.of("TRANSFER_COMPLETE", framePayload(transferId, fileName)));
+            return true;
+        }
+    }
+
+    private static Map<String, Object> framePayload(Object transferId, String fileName) {
+        if (transferId == null) {
+            return Map.of("fileName", fileName);
+        }
+        return Map.of("transferId", transferId, "fileName", fileName);
+    }
+
+    private Object liveLock(String deviceId) {
+        return liveLocks.computeIfAbsent(deviceId, id -> new Object());
     }
 
     private TransferResponse stageOffline(
@@ -258,18 +294,18 @@ public class TransferService {
                 "fromDeviceId", incoming.getFromDeviceId(),
                 "staged", true);
 
-        if (!socketService.sendToDevice(incoming.getToDeviceId(), WsMessage.of("TRANSFER_META", meta))
-                || !socketService.sendBinaryToDevice(incoming.getToDeviceId(), bytes)) {
+        boolean delivered = pushLive(incoming.getToDeviceId(), meta, bytes, () -> {
+            incoming.setDelivered(true);
+            incomingTransferRepository.save(incoming);
+            transferRecordRepository.findByIncomingTransferId(incoming.getId()).ifPresent(record -> {
+                record.setTransferStatus(TransferStatus.COMPLETED);
+                record.setEndTime(Instant.now());
+                transferRecordRepository.save(record);
+            });
+        });
+        if (!delivered) {
             throw new IllegalStateException("Failed to push file over websocket");
         }
-
-        incoming.setDelivered(true);
-        incomingTransferRepository.save(incoming);
-        transferRecordRepository.findByIncomingTransferId(incoming.getId()).ifPresent(record -> {
-            record.setTransferStatus(TransferStatus.COMPLETED);
-            record.setEndTime(Instant.now());
-            transferRecordRepository.save(record);
-        });
         try {
             Files.deleteIfExists(Path.of(incoming.getFilePath()));
         } catch (IOException e) {

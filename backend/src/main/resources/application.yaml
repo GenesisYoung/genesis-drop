@@ -31,6 +31,8 @@ spring:
       enabled: false
   servlet:
     multipart:
+      # One file per request. The send screen may upload up to 20 files in a row,
+      # each still subject to this limit (and nginx's 520m).
       max-file-size: 512MB
       max-request-size: 512MB
 

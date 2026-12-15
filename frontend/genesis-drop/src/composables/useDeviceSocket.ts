@@ -1,22 +1,14 @@
 import { onUnmounted, watch } from 'vue'
 
 import { ApiError, api, saveBlob } from '@/api/client'
+import { createLiveReceiveQueue, type LiveMeta } from '@/lib/liveReceive'
 import { useAuthStore } from '@/stores/auth'
 import { useSessionStore } from '@/stores/session'
 import type { TransferResponse, WsEnvelope } from '@/types/api'
 
-type MetaPayload = {
-  transferId?: number
-  incomingTransferId?: number
-  fileName: string
-  fileSize: number
-  contentType?: string
-  fromDeviceId?: string
-  staged?: boolean
-}
-
 let socket: WebSocket | null = null
-let pendingMeta: MetaPayload | null = null
+/** More than one live file can be in flight; a single slot would rename the next file. */
+const incoming = createLiveReceiveQueue()
 let reconnectTimer: number | null = null
 
 /** The socket authenticates with a short-lived single-use ticket, never the access token. */
@@ -39,6 +31,7 @@ export function useDeviceSocket() {
       socket.close()
       socket = null
     }
+    incoming.clear()
     session.socketConnected = false
   }
 
@@ -75,6 +68,7 @@ export function useDeviceSocket() {
       handleBinary(event.data as ArrayBuffer)
     }
     ws.onclose = () => {
+      incoming.clear()
       session.socketConnected = false
       session.statusMessage = 'Connection lost. Reconnecting…'
       scheduleReconnect()
@@ -100,32 +94,47 @@ export function useDeviceSocket() {
       return
     }
     if (message.type === 'TRANSFER_META') {
-      pendingMeta = message.data as MetaPayload
-      session.statusMessage = `Receiving ${pendingMeta.fileName}…`
+      const meta = message.data as LiveMeta
+      if (!meta?.fileName) return
+      incoming.push(meta)
+      session.statusMessage = `Receiving ${meta.fileName}…`
+      return
+    }
+    if (message.type === 'TRANSFER_ABORT') {
+      const data = message.data as { transferId?: number; fileName?: string }
+      if (data?.transferId == null) incoming.dropHead()
+      else incoming.drop(data.transferId)
+      session.statusMessage = data?.fileName
+        ? `Live delivery of ${data.fileName} was interrupted`
+        : 'Live delivery was interrupted'
       return
     }
     if (message.type === 'TRANSFER_COMPLETE') {
+      const data = message.data as { transferId?: number }
+      // The binary frame is sent first. Dropping here only removes a name whose bytes never arrived.
+      incoming.drop(data?.transferId)
       session.statusMessage = 'Realtime transfer complete'
       void session.refreshTransfers()
     }
   }
 
   function handleBinary(buffer: ArrayBuffer) {
-    if (!pendingMeta) {
+    const meta = incoming.take(buffer.byteLength)
+    if (!meta) {
       session.statusMessage = 'Received binary without metadata'
       return
     }
     const blob = new Blob([buffer], {
-      type: pendingMeta.contentType || 'application/octet-stream',
+      type: meta.contentType || 'application/octet-stream',
     })
     session.addInboundFile({
-      fileName: pendingMeta.fileName,
+      fileName: meta.fileName,
       blob,
-      fromDeviceId: pendingMeta.fromDeviceId,
+      fromDeviceId: meta.fromDeviceId,
+      transferId: meta.transferId,
     })
-    // Auto-download for convenience
-    saveBlob(blob, pendingMeta.fileName)
-    pendingMeta = null
+    // Auto-download for convenience. Save all remains if the browser blocks a later file.
+    saveBlob(blob, meta.fileName)
     void session.refreshTransfers()
   }
 
